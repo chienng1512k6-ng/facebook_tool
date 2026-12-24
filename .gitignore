@@ -29,3 +29,11 @@ renderer/tweaks-panel.js
 .vscode/
 .idea/
 *.swp
+
+# Local Facebook Tools user data
+facebook-tools.db*
+media/
+chrome-profile/
+pre-sqlite-*/
+settings.json
+settings.json.bak

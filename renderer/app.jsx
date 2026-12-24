@@ -17,54 +17,6 @@ const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/ {
   showMembers: true,
 }; /*EDITMODE-END*/
 
-const DEFAULT_FOLDERS = [
-  { id: "birds", name: "Bird photography", short: "Birds", color: "#3a9be8" },
-  {
-    id: "wildlife",
-    name: "Italian wildlife",
-    short: "Wildlife",
-    color: "#4fae84",
-  },
-  { id: "landscape", name: "Landscapes", short: "Landscape", color: "#d7a24c" },
-  { id: "macro", name: "Macro & detail", short: "Macro", color: "#9a7ee0" },
-];
-const DEFAULT_TEMPLATES = [
-  {
-    name: "Bird ID + gear",
-    body: "{species}.\n\nCanon 1 DX II\nCanon EF 600mm f/4,0 L IS II USM",
-  },
-  {
-    name: "Location + date",
-    body: "{species} — {location}, {month}.\n\nShot handheld at first light.",
-  },
-  { name: "Minimal", body: "{species}." },
-];
-const DUOS = [
-  ["#1d4e6b", "#3b8fb8"],
-  ["#3a2f5c", "#7d5fc4"],
-  ["#5c3a2a", "#c08a52"],
-  ["#234b3a", "#4fae84"],
-  ["#4a2f3a", "#c46f93"],
-  ["#2a3b5c", "#5f86c4"],
-];
-
-let _gc = 0;
-const normGroups = (arr) =>
-  (Array.isArray(arr) ? arr : []).map((g, i) => {
-    const url = g.url || "";
-    const m = url.match(/groups\/([\w.]+)/);
-    return {
-      id: g.id || "g" + ++_gc,
-      label: g.label || "Facebook group",
-      url,
-      gid: g.gid || (m ? m[1] : "—"),
-      folder: g.folder || DEFAULT_FOLDERS[0].id,
-      members: g.members || "—",
-      duo: g.duo || DUOS[i % DUOS.length],
-      enabled: g.enabled !== false,
-    };
-  });
-
 function ConnPill({ state, onConnect }) {
   if (state === "authenticated") return <span className="conn on">Đã đăng nhập Facebook</span>;
   if (["login_required", "verification", "unknown"].includes(state))
@@ -92,8 +44,8 @@ function App() {
   const [caption, setCaption] = React.useState("");
   const [photos, setPhotos] = React.useState([]);
   const [groups, setGroups] = React.useState([]);
-  const [folders, setFolders] = React.useState(DEFAULT_FOLDERS);
-  const [templates, setTemplates] = React.useState(DEFAULT_TEMPLATES);
+  const [folders, setFolders] = React.useState([]);
+  const [templates, setTemplates] = React.useState([]);
   const [sel, setSel] = React.useState(new Set());
   const [conn, setConn] = React.useState("closed");
   const [run, setRun] = React.useState({
@@ -106,19 +58,24 @@ function App() {
 
   const [notice, setNotice] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const hydrated = React.useRef(false);
+  const timezone = React.useRef("Asia/Ho_Chi_Minh");
   const active = React.useRef(false);
 
   // ── load settings + subscribe to run progress ────────────────────────────
   React.useEffect(() => {
     window.api.loadSettings().then((s) => {
       setCaption(s.caption || "");
-      if (Array.isArray(s.folders) && s.folders.length) setFolders(s.folders);
+      setFolders(s.folders);
+      timezone.current = s.timezone;
+      setTweak(s.appearance);
       if (Array.isArray(s.templates)) setTemplates(s.templates);
-      const g = normGroups(s.groups);
+      const g = s.groups;
       setGroups(g);
       setSel(new Set(g.filter((x) => x.enabled).map((x) => x.id)));
       setLoaded(true);
-    }).catch(() => setNotice("Không đọc được cấu hình. Tự lưu đã tắt; bản gốc được giữ nguyên."));
+    }).catch(error => setNotice(error.message));
+    window.api.listImages().then(showImages).catch(error => setNotice(error.message));
     const stopProgress = window.api.onProgress(handleLine);
     let revision = 0;
     const stopState = window.api.onBrowserState(state => { revision++; setConn(state); });
@@ -137,6 +94,7 @@ function App() {
   // ── persist caption + groups (enabled mirrors selection) ──────────────────
   React.useEffect(() => {
     if (!loaded) return;
+    if (!hydrated.current) { hydrated.current = true; return; }
     const out = groups.map((g) => ({
       id: g.id,
       label: g.label,
@@ -147,8 +105,8 @@ function App() {
       duo: g.duo,
       enabled: sel.has(g.id),
     }));
-    window.api.saveSettings({ caption, groups: out, folders, templates }).catch(() => setNotice("Không lưu được cấu hình. Kiểm tra tệp và bản sao .bak."));
-  }, [caption, groups, sel, folders, templates, loaded]);
+    window.api.saveSettings({ caption, groups: out, folders, templates, timezone:timezone.current, appearance:t }).catch(error => setNotice(error.message));
+  }, [caption, groups, sel, folders, templates, loaded, t]);
 
   const handleLine = React.useCallback(({ index, state, reason }) => {
     const reasons = { invalid_group: "URL nhóm sai hoặc trùng", session_unavailable: "Không có phiên Facebook khả dụng", fill_failed: "Không điền được bài. Kiểm tra tab Facebook." };
@@ -159,39 +117,17 @@ function App() {
   }, []);
 
   // ── photos: real file picker + OS drag-and-drop; thumbnails + dims ────────
-  const addPhotoPaths = (paths) => {
-    setPhotos((prev) => {
-      const have = new Set(prev.map((p) => p.path));
-      const fresh = paths
-        .filter((f) => !have.has(f))
-        .map((path, k) => ({
-          id: "p" + Date.now() + "_" + k,
-          path,
-          name: String(path).split(/[\\/]/).pop(),
-          dims: "",
-          duo: DUOS[(prev.length + k) % DUOS.length],
-        }));
-      fresh.forEach((p) => {
-        const img = new Image();
-        img.onload = () =>
-          setPhotos((cur) =>
-            cur.map((x) =>
-              x.id === p.id
-                ? { ...x, dims: `${img.naturalWidth}×${img.naturalHeight}` }
-                : x,
-            ),
-          );
-        img.src =
-          "file://" +
-          String(p.path)
-            .replace(/\\/g, "/")
-            .split("/")
-            .map(encodeURIComponent)
-            .join("/");
-      });
-      return [...prev, ...fresh];
+  function showImages(rows) {
+    setPhotos(rows.map(p => ({ ...p, dims:"", duo:["#1d4e6b","#3b8fb8"] })));
+    rows.forEach(p => {
+      const image = new Image();
+      image.onload = () => setPhotos(prev => prev.map(row => row.id === p.id
+        ? { ...row, dims: image.naturalWidth+"×"+image.naturalHeight } : row));
+      image.src = p.preview;
     });
-  };
+  }
+  const addPhotoPaths = paths => window.api.addImages(paths).then(showImages).catch(error => setNotice(error.message));
+  const orderPhotos = rows => window.api.orderImages(rows.map(p => p.id), photos.map(p => p.id)).then(showImages).catch(error => setNotice(error.message));
   const addPhotos = async () => {
     const files = await window.api.pickImages();
     addPhotoPaths(files);
@@ -313,7 +249,7 @@ function App() {
               templates={templates}
               setTemplates={setTemplates}
               photos={photos}
-              setPhotos={setPhotos}
+              setPhotos={orderPhotos}
               onAddPhotos={addPhotos}
               onDropFiles={addPhotoPaths}
               dense={dense}

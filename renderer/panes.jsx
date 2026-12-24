@@ -4,10 +4,6 @@
    Exports to window: ComposePane, GroupsPane, RunDrawer, Check, IconBtn */
 const { Ic, BrushMark } = window;
 
-const fileURL = (p) =>
-  "file://" +
-  String(p).replace(/\\/g, "/").split("/").map(encodeURIComponent).join("/");
-
 /* ── small primitives ─────────────────────────────────────────────────── */
 function IconBtn({ icon, label, onClick, danger, size = 30 }) {
   return (
@@ -60,7 +56,8 @@ function ComposePane({
   const cancelEdit = () => setEdit(null);
   const saveEdit = () => {
     const name = edit.name.trim() || "Untitled";
-    const tpl = { name, body: edit.body };
+    const prior = templates[edit.ix];
+    const tpl = { id: prior?.id || crypto.randomUUID(), category: prior?.category || "", name, body: edit.body };
     if (edit.ix === -1) setTemplates([...templates, tpl]);
     else setTemplates(templates.map((t, i) => (i === edit.ix ? tpl : t)));
     setEdit(null);
@@ -235,7 +232,7 @@ function PhotoBlock({ photos, setPhotos, onAddPhotos, onDropFiles, dense }) {
     setOver(null);
   };
 
-  // OS file drag-and-drop (Electron exposes the absolute path on File.path)
+  // OS file drag-and-drop (resolve the native file through the isolated preload)
   const hasFiles = (e) =>
     Array.from(e.dataTransfer.types || []).includes("Files");
   const onZoneOver = (e) => {
@@ -252,7 +249,7 @@ function PhotoBlock({ photos, setPhotos, onAddPhotos, onDropFiles, dense }) {
     if (!files.length) return; // internal tile reorder — let it pass
     e.preventDefault();
     setDropping(false);
-    const paths = files.map((f) => f.path).filter((p) => p && IMG_RE.test(p));
+    const paths = files.map(f => window.api.getDroppedImagePath(f)).filter(p => p && IMG_RE.test(p));
     if (paths.length && onDropFiles) onDropFiles(paths);
   };
 
@@ -305,7 +302,7 @@ function PhotoBlock({ photos, setPhotos, onAddPhotos, onDropFiles, dense }) {
               >
                 {p.path && (
                   <img
-                    src={fileURL(p.path)}
+                    src={p.preview}
                     alt={p.name}
                     draggable={false}
                     style={{
@@ -401,6 +398,9 @@ function GroupsPane({
   const [url, setUrl] = React.useState("");
   const [lbl, setLbl] = React.useState("");
   const [fol, setFol] = React.useState(folders[0]?.id || "");
+  React.useEffect(() => {
+    if (!folders.some(f => f.id === fol)) setFol(folders[0]?.id || "");
+  }, [folders, fol]);
   const [mgr, setMgr] = React.useState(false);
 
   const filtered = groups.filter(
@@ -423,8 +423,10 @@ function GroupsPane({
     else visIds.forEach((id) => n.add(id));
     setSel(n);
   };
-  const removeG = (id) => {
-    setGroups(groups.filter((g) => g.id !== id));
+  const removeG = async (id) => {
+    try { await window.api.archiveGroup(id); }
+    catch (error) { onNotice(error.message); return; }
+    setGroups(current => current.filter(g => g.id !== id));
     const n = new Set(sel);
     n.delete(id);
     setSel(n);
@@ -435,7 +437,7 @@ function GroupsPane({
     catch { onNotice("URL phải dẫn tới một nhóm Facebook hợp lệ."); return; }
     const existing = await Promise.all(groups.map(g => window.api.validateGroup(g.url).catch(() => null)));
     if (existing.includes(normalized)) { onNotice("Nhóm này đã có trong danh sách."); return; }
-    const id = "g" + Date.now();
+    const id = crypto.randomUUID();
     const m = url.match(/groups\/(\d+)/);
     setGroups([
       ...groups,
@@ -460,7 +462,7 @@ function GroupsPane({
 
   // ── group-type (folder) editing ──────────────────────────────────────────
   const addType = () => {
-    const id = "f" + Date.now();
+    const id = crypto.randomUUID();
     const color = TYPE_PALETTE[folders.length % TYPE_PALETTE.length];
     setFolders([...folders, { id, name: "New type", short: "New type", color }]);
   };
