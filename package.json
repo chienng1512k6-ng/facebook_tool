@@ -6,6 +6,7 @@
   "author": "",
   "license": "ISC",
   "scripts": {
+    "test": "node --test tests/*.test.js",
     "build:renderer": "node scripts/build-renderer.js",
     "prestart": "npm run build:renderer",
     "start": "electron .",
@@ -58,5 +59,9 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
     }
+  },
+  "allowScripts": {
+    "electron@31.7.7": true,
+    "esbuild@0.28.0": true
   }
 }

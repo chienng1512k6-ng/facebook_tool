@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('node:path');
-const fs = require('node:fs');
+const settings = require('./settings');
+const { groupUrl } = require('./validation');
 
 // No bundled Chromium: poster.js drives the user's installed Chrome/Edge via
 // Playwright's `channel` option, so there is no browser to point Playwright at.
@@ -22,28 +23,21 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
+  win.webContents.on('will-navigate', event => event.preventDefault());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 }
 
-function loadSettings() {
-  try {
-    return JSON.parse(fs.readFileSync(SETTINGS_PATH(), 'utf8'));
-  } catch {
-    return { caption: '', groups: [] };
-  }
-}
-
-function saveSettings(data) {
-  fs.writeFileSync(SETTINGS_PATH(), JSON.stringify(data, null, 2), 'utf8');
-}
+poster.changes.on('state', state => {
+  if (win && !win.isDestroyed()) win.webContents.send('browser:state', state);
+});
 
 // ---- IPC ----
-ipcMain.handle('settings:load', () => loadSettings());
-ipcMain.handle('settings:save', (_e, data) => { saveSettings(data); return true; });
+ipcMain.handle('settings:load', () => settings.load(SETTINGS_PATH()));
+ipcMain.handle('settings:save', (_e, data) => { settings.save(SETTINGS_PATH(), data); return true; });
 
 ipcMain.handle('shell:open', (_e, url) => {
-  if (/^https?:\/\//.test(String(url))) shell.openExternal(url);
-  return true;
+  return shell.openExternal(groupUrl(url));
 });
 
 ipcMain.handle('images:pick', async () => {
@@ -54,9 +48,11 @@ ipcMain.handle('images:pick', async () => {
   return res.canceled ? [] : res.filePaths;
 });
 
+ipcMain.handle('group:validate', (_e, url) => groupUrl(url));
+ipcMain.handle('browser:get', () => poster.browserState());
 ipcMain.handle('login:start', async () => {
-  await poster.openLogin(PROFILE_DIR());
-  return true;
+  try { return await poster.openLogin(PROFILE_DIR()); }
+  catch { throw new Error('Không mở được trang đăng nhập Facebook.'); }
 });
 
 ipcMain.handle('post:run', async (_e, payload) => {
@@ -64,12 +60,13 @@ ipcMain.handle('post:run', async (_e, payload) => {
     caption: payload.caption,
     images: payload.images,
     groups: payload.groups,
-    onProgress: (line) => { if (win) win.webContents.send('progress', line); },
+    onProgress: (line) => { if (win && !win.isDestroyed()) win.webContents.send('progress', line); },
   });
   return true;
 });
 
-app.whenReady().then(() => {
+if (!app.requestSingleInstanceLock()) app.quit();
+else app.whenReady().then(() => {
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

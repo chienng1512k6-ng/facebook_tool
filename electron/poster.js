@@ -1,142 +1,111 @@
-// Multi-Post core. Owns one persistent context driving the user's INSTALLED
-// browser (Google Chrome, else Microsoft Edge) — no bundled Chromium. Shared
-// between the "log in" step and the "fill groups" step.
-//
-// For each Facebook group: opens a tab, opens the composer, types the caption,
-// attaches the image(s). STOPS before posting. User reviews each tab and clicks Post.
-// Never closes tabs, never clicks Post.
-
 const { chromium } = require('playwright');
+const { groupUrl, validateImage } = require('./validation');
+const { EventEmitter } = require('node:events');
 
-// Placeholder text the composer trigger uses, across locales.
-const COMPOSER_HINTS = [
-  'Write something', "What's on your mind",
-  'Scrivi qualcosa', 'A cosa stai pensando',
-];
+const COMPOSER_HINTS = ['Write something', "What's on your mind", 'Scrivi qualcosa', 'A cosa stai pensando', 'Bạn viết gì đi', 'Bạn đang nghĩ gì'];
+const changes = new EventEmitter();
+let context = null;
+let opening = null;
+let running = false;
 
-// Prefer the user's Google Chrome, fall back to Edge. Both are Chromium-based,
-// so Playwright drives them the same way — it just launches the installed binary
-// instead of a downloaded Chromium.
-const BROWSER_CHANNELS = ['chrome', 'msedge'];
-
-let context = null; // module-level: shared across openLogin() and runPost()
-
-// Launch (or reuse) the persistent browser and land on the FB login page.
-// profileDir keeps the FB session across app restarts.
-async function openLogin(profileDir) {
-  if (context) {
-    // Already open — bring a login tab to front and reuse the session.
-    const page = context.pages()[0] || (await context.newPage());
-    await page.goto('https://www.facebook.com/login', { waitUntil: 'domcontentloaded' }).catch(() => { });
-    await page.bringToFront().catch(() => { });
-    return;
-  }
-
-  context = await launchInstalledBrowser(profileDir);
-
-  const page = context.pages()[0] || (await context.newPage());
-  await page.goto('https://www.facebook.com/login', { waitUntil: 'domcontentloaded' }).catch(() => { });
-}
-
-// Try each installed-browser channel in order; return the first that launches.
-// Throws a clear error if none is installed.
-async function launchInstalledBrowser(profileDir) {
-  const opts = {
-    headless: false,
-    viewport: null,
-    // Playwright disables the Chromium sandbox by default (adds --no-sandbox,
-    // which trips Chrome's "unsupported command-line flag" banner). Re-enable it:
-    // the user's real Chrome/Edge runs sandboxed fine.
-    chromiumSandbox: true,
-    args: ['--no-first-run', '--no-default-browser-check'],
-  };
-  let lastErr = null;
-  for (const channel of BROWSER_CHANNELS) {
-    try {
-      const ctx = await chromium.launchPersistentContext(profileDir, { ...opts, channel });
-      // If the user closes the whole browser window, drop the stale context so
-      // the next openLogin() relaunches cleanly.
-      ctx.on('close', () => { context = null; });
-      return ctx;
-    } catch (err) {
-      lastErr = err;
-    }
-  }
-  throw new Error(
-    `Could not launch an installed browser (tried ${BROWSER_CHANNELS.join(', ')}). ` +
-    `Install Google Chrome or Microsoft Edge. (${lastErr && lastErr.message})`
-  );
-}
-
-function isLoggedInWindowOpen() {
-  return !!context;
-}
-
-async function fillGroup(url, i, total, caption, images, onProgress) {
-  const tag = `[${i + 1}/${total}] ${url}`;
-  const page = await context.newPage();
+async function browserState() {
+  const current = context;
+  if (!current) return 'closed';
+  // Session cookie presence is a hint, not proof the server accepts the session.
+  // Never send cookies to the renderer or logs.
   try {
-    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    await page.waitForTimeout(2500); // let React hydrate
+    const pages = current.pages();
+    const checkpoint = pages.some(p => /^https:\/\/(?:www\.)?facebook\.com\/(?:checkpoint|two_step_verification|challenge)\b/i.test(p.url()));
+    const cookies = await current.cookies('https://www.facebook.com');
+    if (current !== context) return 'closed';
+    if (checkpoint) return 'verification';
+    if (!cookies.some(c => c.name === 'c_user' && c.value)) return 'login_required';
+    for (const page of pages) {
+      if (!/^https:\/\/(www\.)?facebook\.com\//i.test(page.url())) continue;
+      // Require a signed-in UI signal as well as the session cookie.
+      const account = page.locator('[role="navigation"] a[href="/me/"], [aria-label="Your profile"], [aria-label="Account"], [aria-label="Tài khoản"], [aria-label="Trang cá nhân của bạn"], [aria-label="Il tuo profilo"]');
+      if (await account.first().isVisible().catch(() => false)) return 'authenticated';
+    }
+    return 'unknown';
+  } catch { return current === context ? 'unknown' : 'closed'; }
+}
 
-    // 1) Open the composer dialog. Try locale text hints, then a generic fallback.
-    let opened = false;
-    for (const hint of COMPOSER_HINTS) {
-      const trigger = page.getByText(hint, { exact: false }).first();
-      if (await trigger.count().catch(() => 0)) {
-        await trigger.click({ timeout: 4000 }).catch(() => { });
-        const dlg = page.getByRole('dialog');
-        if (await dlg.first().isVisible({ timeout: 4000 }).catch(() => false)) {
-          opened = true;
-          break;
-        }
+async function connect(dir) {
+  if (!context) {
+    for (const channel of ['chrome','msedge']) {
+      try {
+        context = await chromium.launchPersistentContext(dir, { channel, headless: false, viewport: null, chromiumSandbox: true,
+          args: ['--no-first-run', '--no-default-browser-check'] });
+        break;
+      } catch { /* Try the next installed channel. */ }
+    }
+    if (!context) throw new Error('Không mở được Chrome hoặc Edge. Kiểm tra trình duyệt và profile.');
+    context.on('close', () => { context = null; changes.emit('state', 'closed'); });
+  }
+  const state = await browserState();
+  if (state === 'login_required' || state === 'unknown') {
+    const page = context.pages().find(p => p.url() === 'about:blank') || await context.newPage();
+    await page.goto(state === 'unknown' ? 'https://www.facebook.com/' : 'https://www.facebook.com/login', { waitUntil: 'domcontentloaded' });
+    await page.bringToFront();
+  }
+  return browserState();
+}
+
+function openLogin(dir) {
+  if (!opening) opening = connect(dir).finally(() => { opening = null; });
+  return opening;
+}
+
+async function fillGroup(current, url, caption, images) {
+  const page = await current.newPage();
+  const ensureDestination = () => {
+    if (groupUrl(page.url()) !== url) throw new Error('destination');
+  };
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  ensureDestination();
+  // Scope every operation to this tab; stop on a redirect or detached composer.
+  const hints = new RegExp(COMPOSER_HINTS.join('|'), 'i');
+  const trigger = page.getByText(hints).or(page.getByRole('button', { name: hints })).first();
+  await trigger.click({ timeout: 10000 });
+  const dialog = page.getByRole('dialog').first();
+  await dialog.waitFor({ state: 'visible', timeout: 8000 });
+  const box = await dialog.getByRole('textbox').first().elementHandle({ timeout: 5000 });
+  ensureDestination();
+  await box.fill(caption, { timeout: 5000 });
+  if (images.length) {
+    for (const file of images) await validateImage(file);
+    const input = await dialog.locator('input[type="file"]').first().elementHandle({ timeout: 5000 });
+    ensureDestination();
+    await input.setInputFiles(images);
+  }
+  ensureDestination();
+}
+
+async function runPost({ caption, groups, images, onProgress }) {
+  if (running) throw new Error('Đã có một lượt đang xử lý.');
+  running = true;
+  try {
+    if (typeof caption !== 'string' || !caption.trim() || !Array.isArray(groups) || !groups.length || !Array.isArray(images))
+      throw new Error('Dữ liệu bài viết không hợp lệ.');
+    for (const image of images) await validateImage(image);
+    const current = context;
+    const seen = new Set();
+    for (const [index, input] of groups.entries()) {
+      let reason = 'invalid_group';
+      try {
+        const url = groupUrl(input);
+        if (seen.has(url)) throw new Error();
+        seen.add(url);
+        reason = 'session_unavailable';
+        if (!current || context !== current || await browserState() !== 'authenticated') throw new Error();
+        reason = 'fill_failed';
+        onProgress({ index, state: 'filling' });
+        await fillGroup(current, url, caption, images);
+        onProgress({ index, state: 'ready' });
+      } catch {
+        onProgress({ index, state: 'failed', reason });
       }
     }
-    if (!opened) {
-      // Fallback: first role=button near top that looks like the composer.
-      const btn = page.getByRole('button', { name: new RegExp(COMPOSER_HINTS.join('|'), 'i') }).first();
-      await btn.click({ timeout: 4000 }).catch(() => { });
-    }
-
-    const dialog = page.getByRole('dialog').first();
-    await dialog.waitFor({ state: 'visible', timeout: 8000 });
-
-    // 2) Type the caption into the contenteditable textbox inside the dialog.
-    if (caption) {
-      const box = dialog.getByRole('textbox').first();
-      await box.click({ timeout: 5000 });
-      await box.pressSequentially(caption, { delay: 8 });
-    }
-
-    // 3) Attach the image(s). FB keeps hidden <input type=file>; set them directly.
-    if (images && images.length) {
-      const fileInput = dialog.locator('input[type="file"]').first();
-      await fileInput.waitFor({ state: 'attached', timeout: 5000 });
-      await fileInput.setInputFiles(images);
-      await page.waitForTimeout(1500); // let thumbnails render
-    }
-
-    onProgress(`✓ ${tag} — caption + ${images.length} photo(s) filled. Review and click Post.`);
-  } catch (err) {
-    onProgress(`⚠ ${tag} — auto-fill failed (${err.message}). Tab left open; do it manually.`);
-  }
-  // never close the tab, never click Post
+  } finally { running = false; }
 }
-
-// Fill every selected group sequentially. Requires openLogin() first.
-async function runPost({ caption, images, groups, onProgress }) {
-  if (!context) {
-    onProgress('⚠ Browser not open. Click "Open Facebook & log in" first.');
-    return;
-  }
-  onProgress(`Starting: ${groups.length} group(s), ${images.length} photo(s).`);
-
-  // Sequential: opening N tabs at once trips FB rate/bot checks.
-  for (let i = 0; i < groups.length; i++) {
-    await fillGroup(groups[i], i, groups.length, caption, images, onProgress);
-  }
-
-  onProgress('Done. All tabs left open. Review each, then click Post yourself.');
-}
-
-module.exports = { openLogin, runPost, isLoggedInWindowOpen };
+module.exports = { openLogin, browserState, changes, runPost };

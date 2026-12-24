@@ -218,7 +218,7 @@ function ComposePane({
 }
 
 /* ── Photos ───────────────────────────────────────────────────────────── */
-const IMG_RE = /\.(jpe?g|png|gif|webp|bmp|tiff?|heic)$/i;
+const IMG_RE = /\.(jpe?g|png|gif|webp)$/i;
 function PhotoBlock({ photos, setPhotos, onAddPhotos, onDropFiles, dense }) {
   const dragIx = React.useRef(null);
   const [over, setOver] = React.useState(null);
@@ -393,6 +393,7 @@ function GroupsPane({
   setFolders,
   dense,
   onOpen,
+  onNotice,
 }) {
   const [q, setQ] = React.useState("");
   const [folder, setFolder] = React.useState("all");
@@ -428,8 +429,12 @@ function GroupsPane({
     n.delete(id);
     setSel(n);
   };
-  const add = () => {
-    if (!url.trim()) return;
+  const add = async () => {
+    let normalized;
+    try { normalized = await window.api.validateGroup(url.trim()); }
+    catch { onNotice("URL phải dẫn tới một nhóm Facebook hợp lệ."); return; }
+    const existing = await Promise.all(groups.map(g => window.api.validateGroup(g.url).catch(() => null)));
+    if (existing.includes(normalized)) { onNotice("Nhóm này đã có trong danh sách."); return; }
     const id = "g" + Date.now();
     const m = url.match(/groups\/(\d+)/);
     setGroups([
@@ -437,7 +442,7 @@ function GroupsPane({
       {
         id,
         label: lbl.trim() || "New group",
-        url: url.trim(),
+        url: normalized,
         gid: m ? m[1] : "—",
         folder: fol,
         members: "—",
@@ -697,19 +702,20 @@ const STATE_META = {
 };
 function RunDrawer({ open, onClose, runItems, done, total, onOpen }) {
   if (!open) return null;
-  const pct = total ? Math.round((done / total) * 100) : 0;
-  const allDone = done >= total;
+
+  const finished = runItems.filter(r => r.state === "ready" || r.state === "failed").length;
+  const allDone = finished === total;
   return (
     <div className="drawer">
       <div className="drawer-head">
         <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
           <div className="eyebrow" style={{ margin: 0 }}>
-            {allDone ? "Run complete" : "Filling groups"}
+            {allDone ? "Đã kết thúc lượt xử lý" : "Đang chuẩn bị bài"}
           </div>
           <span className="count-chip">
-            {done}/{total} ready
+            {done}/{total} nhóm đã điền
           </span>
-          {allDone && (
+          {allDone && done === total && (
             <span className="ok-chip">
               <Ic.check size={12} w={2.6} /> Drafts staged — open each tab and
               press Post
@@ -719,7 +725,7 @@ function RunDrawer({ open, onClose, runItems, done, total, onOpen }) {
         <IconBtn icon={<Ic.x size={16} />} label="Close" onClick={onClose} />
       </div>
       <div className="drawer-bar">
-        <div className="drawer-bar-fill" style={{ width: pct + "%" }} />
+        <div className="drawer-bar-fill" style={{ width: (total ? finished / total * 100 : 0) + "%" }} />
       </div>
       <div className="run-list">
         {runItems.map((r) => {

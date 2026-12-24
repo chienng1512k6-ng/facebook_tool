@@ -66,25 +66,21 @@ const normGroups = (arr) =>
   });
 
 function ConnPill({ state, onConnect }) {
-  if (state === "on")
-    return (
-      <div className="conn on">
-        <span className="cdot" /> <Ic.user size={14} /> Connected ·{" "}
-        <b>Facebook</b>
-      </div>
-    );
+  if (state === "authenticated") return <span className="conn on">Đã đăng nhập Facebook</span>;
+  if (["login_required", "verification", "unknown"].includes(state))
+    return <span className="conn busy">{state === "verification" ? "Facebook yêu cầu xác minh" : "Trình duyệt đang mở · Chưa xác nhận đăng nhập"}</span>;
   if (state === "connecting")
     return (
       <div className="conn busy">
         <span className="spin">
           <Ic.refresh size={14} />
         </span>{" "}
-        Opening browser…
+        Đang mở trình duyệt…
       </div>
     );
   return (
     <button className="conn off" onClick={onConnect}>
-      <span className="cdot" /> Not connected — Connect Facebook
+      <span className="cdot" /> Mở Facebook
     </button>
   );
 }
@@ -99,7 +95,7 @@ function App() {
   const [folders, setFolders] = React.useState(DEFAULT_FOLDERS);
   const [templates, setTemplates] = React.useState(DEFAULT_TEMPLATES);
   const [sel, setSel] = React.useState(new Set());
-  const [conn, setConn] = React.useState("off");
+  const [conn, setConn] = React.useState("closed");
   const [run, setRun] = React.useState({
     open: false,
     items: [],
@@ -107,6 +103,10 @@ function App() {
     total: 0,
   });
   const [loaded, setLoaded] = React.useState(false);
+
+  const [notice, setNotice] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const active = React.useRef(false);
 
   // ── load settings + subscribe to run progress ────────────────────────────
   React.useEffect(() => {
@@ -118,14 +118,27 @@ function App() {
       setGroups(g);
       setSel(new Set(g.filter((x) => x.enabled).map((x) => x.id)));
       setLoaded(true);
-    });
-    window.api.onProgress(handleLine);
+    }).catch(() => setNotice("Không đọc được cấu hình. Tự lưu đã tắt; bản gốc được giữ nguyên."));
+    const stopProgress = window.api.onProgress(handleLine);
+    let revision = 0;
+    const stopState = window.api.onBrowserState(state => { revision++; setConn(state); });
+    const refresh = async () => {
+      const before = ++revision;
+      try {
+        const state = await window.api.browserState();
+        if (revision === before) setConn(state);
+      } catch { if (revision === before) setConn("unknown"); }
+    };
+    refresh();
+    const timer = setInterval(refresh, 2500);
+    return () => { revision++; clearInterval(timer); stopProgress(); stopState(); };
   }, []);
 
   // ── persist caption + groups (enabled mirrors selection) ──────────────────
   React.useEffect(() => {
     if (!loaded) return;
     const out = groups.map((g) => ({
+      id: g.id,
       label: g.label,
       url: g.url,
       gid: g.gid,
@@ -134,75 +147,15 @@ function App() {
       duo: g.duo,
       enabled: sel.has(g.id),
     }));
-    window.api.saveSettings({ caption, groups: out, folders, templates });
+    window.api.saveSettings({ caption, groups: out, folders, templates }).catch(() => setNotice("Không lưu được cấu hình. Kiểm tra tệp và bản sao .bak."));
   }, [caption, groups, sel, folders, templates, loaded]);
 
-  // ── live run progress parser (poster.js emits free-text lines) ────────────
-  const stamp = () =>
-    new Date().toLocaleTimeString([], {
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
+  const handleLine = React.useCallback(({ index, state, reason }) => {
+    const reasons = { invalid_group: "URL nhóm sai hoặc trùng", session_unavailable: "Không có phiên Facebook khả dụng", fill_failed: "Không điền được bài. Kiểm tra tab Facebook." };
+    setRun(prev => {
+      const items = prev.items.map((item, i) => i === index ? { ...item, state, t: reasons[reason] || "" } : item);
+      return { ...prev, items, done: items.filter(item => item.state === "ready").length };
     });
-  const setItem = (idx, state, time) =>
-    setRun((prev) => {
-      const items = prev.items.map((it, i) =>
-        i === idx ? { ...it, state, t: time ?? it.t } : it,
-      );
-      return {
-        ...prev,
-        items,
-        done: items.filter((it) => it.state === "ready").length,
-      };
-    });
-  const handleLine = React.useCallback((line) => {
-    if (/Browser not open/.test(line)) {
-      setRun((prev) => {
-        const items = prev.items.map((it) => ({
-          ...it,
-          state: "failed",
-          t: it.t,
-        }));
-        return { ...prev, items, done: 0 };
-      });
-      return;
-    }
-    if (/^Starting:/.test(line)) {
-      setItem(0, "filling");
-      return;
-    }
-    const m = line.match(/\[(\d+)\/(\d+)\]/);
-    if (m) {
-      const idx = Number(m[1]) - 1;
-      const ok = line.trimStart().startsWith("✓");
-      setRun((prev) => {
-        const items = prev.items.map((it, i) => {
-          if (i === idx)
-            return { ...it, state: ok ? "ready" : "failed", t: stamp() };
-          if (i === idx + 1 && it.state === "queued")
-            return { ...it, state: "filling" };
-          return it;
-        });
-        return {
-          ...prev,
-          items,
-          done: items.filter((it) => it.state === "ready").length,
-        };
-      });
-      return;
-    }
-    if (/^Done\./.test(line)) {
-      setRun((prev) => {
-        const items = prev.items.map((it) =>
-          it.state === "filling" ? { ...it, state: "ready", t: stamp() } : it,
-        );
-        return {
-          ...prev,
-          items,
-          done: items.filter((it) => it.state === "ready").length,
-        };
-      });
-    }
   }, []);
 
   // ── photos: real file picker + OS drag-and-drop; thumbnails + dims ────────
@@ -257,24 +210,27 @@ function App() {
     };
   }, []);
 
-  const openExternal = (url) => window.api.openExternal(url);
+  const openExternal = (url) => window.api.openExternal(url).catch(() => setNotice("Không mở được liên kết nhóm."));
 
   // ── connect (Facebook login) ──────────────────────────────────────────────
   const connect = async () => {
     setConn("connecting");
     try {
-      await window.api.startLogin();
-      setConn("on");
+      setConn(await window.api.startLogin());
     } catch {
-      setConn("off");
+      setConn("closed");
+      setNotice("Không mở được Facebook. Kiểm tra Chrome hoặc Edge.");
     }
   };
 
   const selectedGroups = groups.filter((g) => sel.has(g.id));
-  const canFill = conn === "on" && sel.size > 0 && caption.trim().length > 0;
+  const canFill = conn === "authenticated" && sel.size > 0 && caption.trim().length > 0;
 
   // ── fill run ──────────────────────────────────────────────────────────────
   const startRun = async () => {
+    if (active.current) return;
+    active.current = true;
+    setBusy(true);
     const items = selectedGroups.map((g) => ({
       id: g.id,
       label: g.label,
@@ -289,14 +245,15 @@ function App() {
         images: photos.map((p) => p.path),
         groups: selectedGroups.map((g) => g.url),
       });
-    } catch {
-      /* progress lines surface failures */
-    }
+    } catch (error) {
+      setNotice(error.message);
+      setRun(prev => ({ ...prev, items: prev.items.map(item => ["queued", "filling"].includes(item.state) ? { ...item, state: "failed" } : item) }));
+    } finally { active.current = false; setBusy(false); }
   };
   const closeRun = () => setRun((r) => ({ ...r, open: false }));
 
   const primary = () => {
-    if (conn !== "on")
+    if (conn !== "authenticated")
       return (
         <button
           className="btn-accent lg"
@@ -307,7 +264,7 @@ function App() {
         </button>
       );
     return (
-      <button className="btn-accent lg" onClick={startRun} disabled={!canFill}>
+      <button className="btn-accent lg" onClick={startRun} disabled={!canFill || busy}>
         <Ic.arrowR size={17} />{" "}
         <span>
           Fill {sel.size} group{sel.size === 1 ? "" : "s"}
@@ -346,6 +303,7 @@ function App() {
           {primary()}
         </header>
 
+        {notice && <div role="alert">{notice} <button onClick={() => setNotice("")}>Đóng</button></div>}
         {/* workspace */}
         <div className="work">
           <section className="col col-left">
@@ -370,6 +328,7 @@ function App() {
               folders={folders}
               setFolders={setFolders}
               dense={dense}
+              onNotice={setNotice}
               onOpen={openExternal}
             />
           </section>
