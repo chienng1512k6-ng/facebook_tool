@@ -22,16 +22,15 @@ npm start
 ## Build installers
 
 ```bash
-npm run dist
+npm run dist:win
 ```
 
-Produces a macOS `.dmg` and a Windows `.exe` (NSIS) in `dist/`. No Chromium is
-bundled — the installed Chrome/Edge is used at runtime, so the installer is small.
+Produces a Windows x64 NSIS installer in `dist/`. Playwright uses the installed Chrome/Edge.
 
 ## How it works
 
 - `electron/main.js` — Electron main process; owns the Playwright browser, handles
-  file picking and settings persistence (`settings.json` under the app's userData).
+  file picking and the SQLite workspace under the app's userData.
 - `electron/poster.js` — launches the user's installed Chrome/Edge via Playwright's
   `channel` option (FB login persists in a profile dir), then fills each group's
   composer with caption + photos. Never closes tabs, never clicks Post.
@@ -43,19 +42,26 @@ bundled — the installed Chrome/Edge is used at runtime, so the installer is sm
 - Facebook changes its page layout often. If auto-fill misses on a group, the log
   shows `⚠` and leaves the tab open — just fill that one manually.
 - Tabs open one at a time on purpose; opening many at once trips Facebook's bot checks.
-- The group list and caption are saved between runs. Photos are picked fresh each session.
-## Kiểm tra trên Windows (Giai đoạn 1)
+- The current caption, groups, categories, templates, selection and image order survive restart.
 
-Dùng npm và lockfile npm để tái lập bộ phụ thuộc. Nếu gói Electron có mặt
-nhưng thiếu electron.exe, chạy `npm rebuild electron` rồi chạy lại `npm start`.
-Không xóa thư mục dữ liệu người dùng để sửa lỗi cài đặt.
+## SQLite trên Windows
 
-- `npm test`: kiểm tra dữ liệu, phiên, khóa lượt chạy và bảo toàn cấu hình.
-- Trong PowerShell, đặt `$env:FB_BROWSER_TEST='1'` trước `npm test` để chạy thêm
-  kiểm thử Chrome và Edge đã cài. Các bài này chặn yêu cầu web và dùng profile tạm.
-- `npm run build:renderer`: biên dịch giao diện.
+Dùng npm với Node có `node:sqlite` (đã kiểm thử Node 26.13.0); Electron 45.8.2 mang Node 24.24.0 riêng. Không cài driver native. Chạy `npm ci`, `npm run build:renderer`; để mở bình thường dùng `npm start`. **Lần mở bình thường đầu tiên sẽ nhập cấu hình hiện có**. Để nghiệm thu không dùng dữ liệu cá nhân, dùng các bài test dưới đây, không mở ứng dụng bằng profile chính.
 
-Trạng thái đăng nhập cần cả dấu hiệu phiên và giao diện tài khoản trên Facebook.
-Nếu không xác định được, ứng dụng không bắt đầu điền. “Đã điền” chỉ là bản nháp
-trên tab, không phải xác nhận đã đăng. Nếu JSON bị lỗi, ứng dụng không ghi đè.
-Bản hợp lệ ngay trước lần lưu được giữ ở `settings.json.bak` cạnh tệp cấu hình.
+```powershell
+npm run build:renderer
+$env:FB_BROWSER_TEST='1'
+$env:FT_SMOKE='1'
+npm test
+npm run dist:win
+$env:FT_PACKAGED_EXE=(Resolve-Path 'dist/win-unpacked/Multi-Post.exe').Path
+node --test tests/electron-smoke.test.js
+```
+
+Trên máy build thiếu quyền tạo symbolic link khi giải nén winCodeSign, riêng **bản thử không ký** có thể dùng `npx --no-install electron-builder --win nsis --x64 -c.win.signAndEditExecutable=false`. Điều này bỏ cả bước chỉnh metadata/icon EXE; không phải cấu hình phát hành.
+
+DB là `facebook-tools.db` trong `app.getPath('userData')` (mặc định Windows: `%APPDATA%\Multi-Post`). DB không nằm trong thư mục cài. Ảnh trong `media/`; phiên trình duyệt vẫn ở `chrome-profile/`. Sao lưu dữ liệu khi đã đóng ứng dụng; giữ cả media và các file SQLite phụ nếu có. Không ghi đè DB đang mở.
+
+Lần nhập đầu sao lưu nguyên byte JSON vào `pre-sqlite-*/`. Sau chuyển đổi, JSON và .bak chỉ là bản cũ; sửa chúng không thay đổi ứng dụng. Nếu nhập thất bại, giữ nguyên DB, JSON, backup; sửa nguyên nhân được báo rồi mở lại. Nếu chỉ còn .bak, người dùng phải quyết định bản nào cần phục hồi trước. Không xóa DB để “chạy lại migration”.
+
+**Kiểm tra chỉ đọc:** mở bản sao DB bằng SQLite hỗ trợ STRICT, ở chế độ read-only (ví dụ `sqlite3 -readonly facebook-tools.db` nếu đã có CLI); chạy `PRAGMA integrity_check;`, `PRAGMA foreign_key_check;`, `SELECT version,name,source_kind FROM schema_migrations ORDER BY version;`. Kết quả mong đợi: `ok`, không có dòng lỗi FK, hai dấu schema/nguồn riêng biệt. Xem [schema và ERD](docs/storage.md) và [DDL đầy đủ](electron/storage/schema.sql).
