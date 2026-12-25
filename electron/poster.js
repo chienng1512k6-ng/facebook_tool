@@ -56,9 +56,14 @@ function openLogin(dir) {
   return opening;
 }
 
+function loginRedirect(url) {
+  return /^https:\/\/(?:www\.|m\.)?facebook\.com\/(?:login|checkpoint|two_step_verification|challenge)(?:[/?#]|$)/i.test(url);
+}
+
 async function fillGroup(current, url, caption, images) {
   const page = await current.newPage();
   const ensureDestination = () => {
+    if (loginRedirect(page.url())) throw new Error('session_unavailable');
     if (groupUrl(page.url()) !== url) throw new Error('destination');
   };
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
@@ -102,7 +107,8 @@ async function runPost({ caption, groups, images, onProgress }) {
         onProgress({ index, state: 'filling' });
         await fillGroup(current, url, caption, images);
         onProgress({ index, state: 'ready' });
-      } catch {
+      } catch (error) {
+        if (error.message==='session_unavailable') reason='session_unavailable';
         onProgress({ index, state: 'failed', reason });
       }
     }
