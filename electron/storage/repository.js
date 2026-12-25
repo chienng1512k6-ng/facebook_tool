@@ -12,9 +12,10 @@ const collections = {
       members:g.members_label,duo:JSON.parse(g.avatar_colors_json),enabled:!!g.selected }) },
 };
 
-function read(db) {
+function read(db, includeGroups=true) {
   const model = { caption: db.prepare('SELECT body FROM posts WHERE is_current=1').get()?.body ?? '' };
   for (const [key, spec] of Object.entries(collections)) {
+    if(key==='groups'&&!includeGroups)continue;
     const filter = key === 'groups' ? ' WHERE archived_at IS NULL' : '';
     model[key] = db.prepare('SELECT * FROM ' + spec.table + filter + ' ORDER BY position,id').all().map(spec.decode);
   }
@@ -22,11 +23,12 @@ function read(db) {
   return model;
 }
 
-function write(db, next, { writeCaption = true } = {}) {
-  const old = read(db);
+function write(db, next, { writeCaption = true, includeGroups = true } = {}) {
+  const old = read(db,includeGroups);
   const now = Date.now();
   if (writeCaption && next.caption !== old.caption) db.prepare('UPDATE posts SET body=?,updated_at=? WHERE is_current=1').run(next.caption,now);
   for (const [key, spec] of Object.entries(collections)) {
+    if(key==='groups'&&!includeGroups)continue;
     if (isDeepStrictEqual(next[key],old[key])) continue;
     const retained = new Set(next[key].map(r => r.id));
     const previous = new Map(old[key].map((row,i) => [row.id,{row,i}]));
@@ -41,6 +43,10 @@ function write(db, next, { writeCaption = true } = {}) {
     next[key].forEach((row,i) => {
       const before = previous.get(row.id);
       if (before?.i === i && isDeepStrictEqual(row,before.row)) return;
+      if(key==='groups'&&before&&before.row.url!==row.url&&db.prepare(`
+        SELECT 1 FROM schedule_groups g JOIN schedules s ON s.id=g.schedule_id
+        WHERE g.group_id=? AND s.status IN ('scheduled','missed') LIMIT 1`).get(row.id))
+        throw new Error('Hãy sửa hoặc hủy lịch liên quan trước khi đổi URL nhóm.');
       const values = [...spec.encode(row),i,now];
       if (before) update.run(...values,row.id);
       else insert.run(row.id,now,...values);

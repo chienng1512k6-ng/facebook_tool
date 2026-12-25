@@ -90,3 +90,27 @@ stateDiagram-v2
 - **Tổng hợp khi không còn nhóm chạy/chờ:** có gián đoạn chưa xử lý → interrupted; tất cả đã chuẩn bị/xác nhận → completed; có ít nhất một nhóm thành công nhưng còn lỗi/hủy → partial_failed; không có thành công và có lỗi → failed; còn lại → cancelled. Hoàn tất chuẩn bị không xác nhận kết quả đăng.
 - **Khởi động lại:** các lượt chưa xong được giữ lại, nhóm running chuyển interrupted; nhóm queued không tự mở tab, nhóm prepared/confirmed giữ nguyên. Nếu gián đoạn xảy ra giữa điền và commit thì không thể biết chắc tab đã được điền; phải kiểm tra trước khi thử lại. Không có cam kết xử lý đúng một lần ở Facebook.
 - **Lưu trữ:** claim, hoàn tất, thử lại, hủy và log được ghi trong transaction riêng, không giữ transaction khi chờ trình duyệt. Xác nhận thủ công dùng trigger hiện có và không tạo log lần hai. Lỗi ảnh ghi mã image_unavailable trên target; nhật ký giữ mã fill_failed theo CHECK cũ. Không ghi exception thô. Nếu SQLite lỗi khi worker ghi kết quả, worker dừng và UI báo lỗi; khởi động lại để phục hồi nhóm đang chạy.
+
+
+## Giai đoạn 6: lịch một lần và thống kê
+
+Không đổi schema, index hoặc migration. `schedules` giữ tiêu đề, nội dung, danh sách ảnh theo thứ tự và `due_at` là UTC epoch milliseconds; `schedule_groups` giữ danh sách ID nhóm theo thứ tự. Múi giờ mặc định lấy từ thiết lập (Asia/Ho_Chi_Minh), giữ riêng cho từng lịch. Chỉnh giờ không đọc lại bài nguồn; sửa văn bản/nhóm hoặc chọn thay ảnh mới cập nhật chính lịch. Tên hiển thị nhóm có thể đổi theo danh bạ; không cho đổi URL nhóm đang thuộc lịch scheduled/missed để tránh đổi đích ngầm. Khi dispatch, `run_targets` chụp tên/URL thực tế và không còn phụ thuộc thay đổi sau đó.
+
+Scheduler hoạt động trong Electron Main sau mở SQLite/migration, kiểm tra mỗi 5 giây, không có timer/thẩm quyền từ renderer. Ở khởi động, sau resume (Electron powerMonitor), hoặc khi hai tick cách nhau hơn 20 giây, mọi lịch scheduled có due_at <= thời điểm kiểm tra trở thành missed. Ở tick bình thường, lịch đến hạn được kiểm tra ảnh/nhóm; nếu không hợp lệ, chuyển missed, báo lý do và yêu cầu sửa hoặc bỏ qua. Lỗi SQLite khi tạo lượt rollback toàn bộ, lịch vẫn scheduled để kiểm tra lại. Không tự chạy lịch missed.
+
+Queue Service tạo snapshot từ lịch, target, dấu dispatched và event trong một transaction; chỉ sau commit scheduler mới đánh thức Worker. UNIQUE(schedule_id) và điều kiện trạng thái bảo vệ chống trùng. Chuẩn bị ngay chỉ áp dụng cho missed; bỏ qua chuyển cancelled. Lịch dispatched không sửa/hủy từ trang lịch; thao tác trên Hàng đợi. Nếu browser chưa sẵn sàng, Worker tạm dừng lượt theo quy tắc Giai đoạn 5. Không tự đăng.
+
+Dashboard: số nhóm/bài/mẫu/lịch/lượt là số hiện tại. Số chuẩn bị và xác nhận dựa trên prepared_at/confirmed_at, số lỗi dựa trên activity_logs, chỉ tính sự kiện của target. Thẻ đếm target khác nhau trong khoảng 7/30 ngày, tính cả hôm nay theo múi giờ ứng dụng. Cột từng ngày đếm target khác nhau trong ngày; một target có lỗi nhiều ngày có thể xuất hiện ở nhiều cột, vì vậy tổng các cột lỗi có thể lớn hơn thẻ tổng. Dữ liệu chuẩn bị không bị mất khi xác nhận đăng.
+
+
+## Giai đoạn 6.5: nhập danh bạ nhóm
+
+Nguồn: CSV UTF-8 có hàng tiêu đề `name,url,group_id,joined_at` (thiếu cột tùy chọn được phép), JSON mảng nhóm hoặc object `groups`, `groups_joined`, `groups_you_have_joined`, `group_memberships`, TXT/dán một URL mỗi dòng. Hỗ trợ BOM. JSON chưa nhận diện thì từ chối, không quét ZIP, bản xuất toàn bộ hay nội dung ngoài danh sách đã chọn. Các dạng wrapper là bộ tương thích có điều kiện, **chưa được xác minh với bản xuất thực tế của tài khoản**. Một timestamp chung không được coi là thời điểm tham gia.
+
+Xem trước, xác nhận rồi ghi toàn bộ lô trong một transaction do Node worker thread cục bộ thực hiện; Main giữ kiểm tra nguồn IPC và hộp thoại tệp. Chỉ một bản xem trước hoạt động. Giới hạn 10 MB/20.000 dòng, không hỗ trợ hủy giữa commit. Có thể xuất báo cáo JSON cho bản ghi thiếu định danh để điền URL và nhập lại. Khi đóng ứng dụng, bản xem trước trong bộ nhớ mất nếu chưa xuất. Không gọi Facebook, không xác minh tư cách thành viên.
+
+Đối chiếu canonical_url và ID số đáng tin cậy; không đối chiếu tên, không tự tạo URL từ tên/ID. ID đơn lẻ chỉ đối chiếu với một nhóm đã có URL; nhóm mới thiếu URL chờ bổ sung. Không đổi URL hoặc ID nội bộ khi nhập, không đổi danh mục/lựa chọn/lưu trữ. Nhóm mới có selected=0. Import chỉ cập nhật tên/ID có trong nguồn và dấu thời gian tạo/sửa chuẩn. Ngày tham gia và thời gian của lô xem trong báo cáo, không phải cột riêng trong SQLite.
+
+Không có migration. Có thể đề xuất sau nếu cần lưu lâu dài: metadata nguồn nhập, thời điểm nhập gần nhất và ngày tham gia có nguồn rõ ràng, cùng danh sách chờ có thể phục hồi. Không dùng các cột hiện tại cho các ý nghĩa khác.
+
+Danh bạ truy vấn theo trang 50/100, có account_id/archived_at để tận dụng groups_active, sắp xếp position/id. Tìm chứa có bỏ dấu cần quét tập lọc, chạy qua worker thread cùng các thao tác lô; không thêm FTS. Thao tác một nhóm không tải lại danh bạ đầy đủ. Lựa chọn tác vụ lô, lựa chọn mặc định và liên kết post_groups/schedule_groups là riêng biệt. Lưu trữ theo lô là nguyên tử và giữ bảo vệ lịch đang chờ.

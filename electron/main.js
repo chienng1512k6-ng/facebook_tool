@@ -1,5 +1,7 @@
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, powerMonitor } = require('electron');
 const path = require('node:path');
+const {Worker}=require('node:worker_threads');
+const { scheduler } = require('./scheduler');
 const { queueWorker } = require('./queue-worker');
 const { workspaceService } = require('./storage/service');
 const { pathToFileURL } = require('node:url');
@@ -14,9 +16,24 @@ const PROFILE_DIR = () => path.join(app.getPath('userData'), 'chrome-profile');
 let win = null;
 let storage;
 let storageError;
+let importer;
+let importSequence=0;
+const importRequests=new Map();
 let worker;
+let scheduleTimer;
+let startupNotice;
+const notifiedRuns = new Map();
+function send(channel,event) {
+  if(win&&!win.isDestroyed())win.webContents.send(channel,event);
+}
 function queueEvent(event) {
-  if (win && !win.isDestroyed()) win.webContents.send('queue:changed',event);
+  send('queue:changed',event);
+  if(!event.runId||!storage)return;
+  const status=storage.queue.run(event.runId).status;
+  if(notifiedRuns.get(event.runId)===status)return;
+  notifiedRuns.set(event.runId,status);
+  if(['paused','completed','partial_failed','failed','interrupted'].includes(status))
+    send('workspace:notice',{type:'run',status});
 }
 const pickedImages = new Set();
 const entry = path.join(__dirname, '..', 'renderer', 'index.html');
@@ -61,6 +78,7 @@ handle('settings:save', (_event, data) => {
   try { storage.save(data, { writeCaption: false }); }
   catch (error) {
     if (error.message.includes('group_has_pending_schedule')) throw new Error('Hãy xử lý lịch đang chờ trước khi lưu trữ nhóm.');
+    if (error.message.startsWith('Hãy sửa hoặc hủy lịch')) throw error;
     throw new Error('Không lưu được dữ liệu. Kiểm tra dữ liệu trùng, database bị khóa hoặc dung lượng đĩa.');
   }
   return true;
@@ -121,6 +139,67 @@ handle('group:archive', (_e, id) => {
     throw new Error('Không lưu trữ được nhóm.');
   }
 });
+function importRequest(action,input){
+  workspace();
+  if(!importer){
+    const worker=new Worker(path.join(__dirname,'group-import-worker.js'),{workerData:{dbFile:path.join(app.getPath('userData'),'facebook-tools.db')}});
+    importer=worker;
+    worker.on('message',message=>{
+      if(message.progress){send('group-import:progress',message.progress);return;}
+      const request=importRequests.get(message.id);
+      if(!request)return;
+      importRequests.delete(message.id);
+      if(message.error)request.reject(new Error(message.error));else request.resolve(message.result);
+    });
+    const onExit=()=>{
+      if(importer!==worker)return;
+      importer=null;
+      for(const {reject} of importRequests.values())reject(new Error('Tiến trình nhập đã dừng.'));
+      importRequests.clear();
+    };
+    worker.on('error',onExit);
+    worker.on('exit',onExit);
+  }
+  return new Promise((resolve,reject)=>{
+    const id=++importSequence;
+    importRequests.set(id,{resolve,reject});
+    importer.postMessage({id,action,input});
+  });
+}
+handle('library:load',()=>workspace().loadLibrary());
+handle('library:save',(_e,data)=>{
+  const {caption,folders,templates,timezone,appearance}=data??{};
+  workspace().saveLibrary({caption,folders,templates,timezone,appearance});
+});
+handle('groups:page',(_e,filters)=>importRequest('directory-page',filters));
+handle('groups:ids',(_e,filters)=>importRequest('directory-ids',filters));
+function groupMutation(fn){
+ return (_event,input)=>{
+   try{return fn(workspace().directory,input);}
+   catch(error){if(error.code)throw new Error('Không lưu được nhóm hoặc danh mục.');throw error;}
+ };
+}
+handle('groups:upsert',groupMutation((dir,input)=>dir.upsert(input)));
+handle('groups:batch',(_e,input)=>importRequest('directory-batch',input));
+handle('group-import:file',async()=>{
+  const result=await dialog.showOpenDialog(win,{properties:['openFile'],filters:[{name:'Danh sách nhóm UTF-8',extensions:['json','csv','txt']}]});
+  if(result.canceled)return null;
+  const file=result.filePaths[0];
+  const format={'.json':'json','.csv':'csv','.txt':'urls'}[path.extname(file).toLowerCase()];
+  if(!format)throw new Error('Định dạng tệp không hỗ trợ.');
+  return importRequest('preview',{file,format});
+});
+handle('group-import:text',(_e,text)=>{
+  if(typeof text!=='string'||text.length>10_000_000)throw new Error('Danh sách URL vượt quá giới hạn nhập.');
+  return importRequest('preview',{text,format:'urls'});
+});
+handle('group-import:page',(_e,token,status,page)=>importRequest('page',{token,status,page}));
+handle('group-import:commit',(_e,token)=>importRequest('commit',{token}));
+handle('group-import:report',async(_e,token)=>{
+  const result=await dialog.showSaveDialog(win,{defaultPath:'ket-qua-nhap-nhom.json',filters:[{name:'JSON',extensions:['json']}]});
+  if(result.canceled)return false;
+  return importRequest('report',{token,file:result.filePath});
+});
 handle('group:validate', (_e, url) => groupUrl(url));
 handle('browser:get', () => poster.browserState());
 handle('login:start', async () => {
@@ -151,6 +230,31 @@ handle('queue:retry',queueAction((q,id,targets,checked)=>q.retry(id,targets,chec
 handle('queue:confirm',queueAction((q,id,target)=>q.confirm(id,target)));
 handle('history:list',queueAction((q,filter)=>q.history.list(filter)));
 
+function scheduleAction(action,changed=false){
+  return (_event,...args)=>{
+    try{
+      const result=action(workspace().schedules,...args);
+      if(changed)send('schedule:changed',{type:'changed'});
+      return result;
+    }catch(error){
+      if(error.code&&error.code!=='INVALID_SNAPSHOT')throw new Error('Không thể hoàn tất thao tác lịch.');
+      if(error instanceof RangeError)throw new Error('Ngày, giờ hoặc múi giờ không hợp lệ.');
+      throw error;
+    }
+  };
+}
+handle('schedule:startup-notice',()=>{const event=startupNotice;startupNotice=null;return event;});
+handle('schedule:list',scheduleAction(s=>s.list()));
+handle('schedule:detail',scheduleAction((s,id)=>s.detail(id)));
+handle('schedule:create',scheduleAction((s,input)=>s.save({...input,id:undefined}),true));
+handle('schedule:update',scheduleAction((s,id,input)=>{
+  if(typeof id!=='string'||!id.trim())throw new Error('ID lịch không hợp lệ.');
+  return s.save({...input,id});
+},true));
+handle('schedule:cancel',scheduleAction((s,id)=>s.cancel(id),true));
+handle('schedule:prepare-missed',scheduleAction((_s,id)=>scheduleTimer.prepareMissed(id)));
+handle('dashboard:read',(_e,days)=>workspace().dashboard(days));
+
 if (!app.requestSingleInstanceLock()) app.quit();
 else app.whenReady().then(() => {
   try {
@@ -158,6 +262,11 @@ else app.whenReady().then(() => {
     storage=workspaceService(dir,queueEvent);
     storage.queue.recover();
     worker=queueWorker(storage.queue,poster,dir,()=>queueEvent({error:true}));
+    scheduleTimer=scheduler({schedules:storage.schedules,queue:storage.queue,kick:()=>worker.kick(),
+      emit:event=>{if(!win)startupNotice=event;else send('schedule:changed',event);}});
+    powerMonitor.on('suspend',scheduleTimer.suspend);
+    powerMonitor.on('resume',scheduleTimer.resume);
+    scheduleTimer.start();
   }
   catch (error) {
     storage?.close();
@@ -174,4 +283,4 @@ else app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
-app.on('will-quit',()=>{worker?.stop();storage?.close();});
+app.on('will-quit',()=>{scheduleTimer?.stop();worker?.stop();importer?.terminate();storage?.close();});
