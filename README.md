@@ -67,3 +67,9 @@ Lần nhập đầu sao lưu nguyên byte JSON vào `pre-sqlite-*/`. Sau chuyể
 **Kiểm tra chỉ đọc:** mở bản sao DB bằng SQLite hỗ trợ STRICT, ở chế độ read-only (ví dụ `sqlite3 -readonly facebook-tools.db` nếu đã có CLI); chạy `PRAGMA integrity_check;`, `PRAGMA foreign_key_check;`, `SELECT version,name,source_kind FROM schema_migrations ORDER BY version;`. Kết quả mong đợi: `ok`, không có dòng lỗi FK, hai dấu schema/nguồn riêng biệt. Xem [schema và ERD](docs/storage.md) và [DDL đầy đủ](electron/storage/schema.sql).
 
 **Giai đoạn 4:** sau khi nâng cấp thành công sẽ có thêm dấu phiên bản 3 (`post_groups`). Trang **Bài viết** mở danh sách bản nháp; **Tổng quan** mở lại bài đang soạn gần nhất. Nhóm mặc định chỉ được sao chép lúc tạo bài mới. Xem các quy tắc nâng cấp và lưu trữ trong [tài liệu kho dữ liệu](docs/storage.md).
+
+
+**Giai đoạn 6:** mở một bài đã lưu rồi chọn **Lên lịch đăng**. Ứng dụng chỉ chuẩn bị bài khi còn chạy; lịch quá hạn sau khi tắt hoặc ngủ máy cần chọn **Chuẩn bị ngay** hoặc **Bỏ qua**. Không có lịch lặp hoặc tự động bấm Đăng. Xem [quy tắc Scheduler và Dashboard](docs/storage.md#giai-đoạn-6-lịch-một-lần-và-thống-kê).
+
+
+**Giai đoạn 6.5:** vào **Nhóm Facebook → Nhập nhóm Facebook** để chọn JSON/CSV/TXT hoặc dán URL. Kiểm tra báo cáo xem trước trước khi xác nhận. Xem [định dạng và giới hạn nhập nhóm](docs/storage.md#giai-đoạn-65-nhập-danh-bạ-nhóm).

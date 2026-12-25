@@ -5,12 +5,13 @@ const path = require("node:path");
 const os = require("node:os");
 const { _electron } = require("playwright");
 
-async function desktop(t, fixture, scale = 1) {
+async function desktop(t, fixture, scale = 1, beforeLaunch) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ft-ui-"));
   fs.writeFileSync(
     path.join(dir, "settings.json"),
     typeof fixture === "string" ? fixture : JSON.stringify(fixture),
   );
+  if (beforeLaunch) await beforeLaunch(dir);
   const app = await _electron.launch({
     args: [
       ".",
@@ -290,7 +291,12 @@ test(
     });
     await nav("Bài viết");
     await editor(page);
-    await page.getByLabel("Nhóm A", { exact: true }).check();
+    await button("Chọn nhóm").click();
+    await page
+      .getByRole("dialog")
+      .getByLabel("Nhóm A", { exact: false })
+      .check();
+    await button("Xác nhận lựa chọn (1)").click();
     await button("Chuẩn bị bài viết").click();
     await page.getByText("Thất bại", { exact: true }).first().waitFor();
     await page
@@ -368,7 +374,12 @@ test(
         (await window.api.getPost(id)).body === "Dữ liệu chính xác của B",
       id,
     );
-    await page.getByLabel("Nhóm để lưu trữ", { exact: true }).uncheck();
+    await button("Chọn nhóm").click();
+    await page
+      .getByRole("dialog")
+      .getByLabel("Nhóm để lưu trữ", { exact: false })
+      .uncheck();
+    await button("Xác nhận lựa chọn (1)").click();
     await nav("Nhóm Facebook");
     await button("Lưu trữ Nhóm để lưu trữ").click();
     await button("Xác nhận").click();
@@ -534,5 +545,304 @@ test(
     await button("Khôi phục").click();
     await page.getByLabel("Trạng thái bài").selectOption("draft");
     await button("Mở Bài A").waitFor();
+  },
+);
+
+test(
+  "Schedule form, list, month and dashboard through Electron IPC",
+  opts,
+  async (t) => {
+    const { page, app, nav } = await desktop(t, {
+      ...empty,
+      caption: "Nội dung cho lịch kiểm thử",
+      groups: [
+        {
+          id: "g",
+          label: "Nhóm thử nghiệm",
+          url: "https://facebook.com/groups/calendar",
+        },
+      ],
+    });
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    async function shot(name) {
+      if (!process.env.FT_PHASE6_SHOTS) return;
+      fs.mkdirSync(process.env.FT_PHASE6_SHOTS, { recursive: true });
+      await page.screenshot({
+        path: path.join(process.env.FT_PHASE6_SHOTS, name + ".png"),
+      });
+    }
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setContentSize(1366, 768),
+    );
+    await nav("Bài viết");
+    await editor(page);
+    await page.getByLabel("Tên bài viết").fill("Bản tin cuối tuần");
+    await button("Lên lịch đăng").click();
+    const modal = page.getByRole("dialog");
+    await modal
+      .getByText("Nội dung cho lịch kiểm thử", { exact: true })
+      .waitFor();
+    const date = await modal.getByLabel("Ngày chuẩn bị").inputValue();
+    await shot("tao-lich");
+    await button("Lưu lịch").click();
+    await page
+      .getByRole("heading", { name: "Lịch đăng bài", level: 1 })
+      .waitFor();
+    await button("Chi tiết").waitFor();
+    await page
+      .getByText("Nội dung cho lịch kiểm thử", { exact: true })
+      .waitFor();
+    await shot("danh-sach-lich");
+    await button("Chỉnh sửa lịch").click();
+    await modal.getByLabel("Nội dung lịch").fill("Nội dung riêng của lịch");
+    await button("Lưu lịch").click();
+    await page.getByText("Nội dung riêng của lịch", { exact: true }).waitFor();
+    await button("Lịch tháng").click();
+    await button("Tháng sau").click();
+    await button("Tháng trước").click();
+    // If the initial time crossed into the next month, navigate to that month explicitly.
+    const day = page.getByRole("button", {
+      name: "Ngày " + date.split("-").reverse().join("/") + " · 1 lịch",
+    });
+    if (!(await day.count())) await button("Tháng sau").click();
+    await day.click();
+    await button("Chi tiết").waitFor();
+    for (const [width, height] of [
+      [1024, 768],
+      [1366, 768],
+      [1920, 1080],
+    ]) {
+      await app.evaluate(
+        ({ BrowserWindow }, size) =>
+          BrowserWindow.getAllWindows()[0].setContentSize(...size),
+        [width, height],
+      );
+      assert.ok(
+        await page.evaluate(
+          () =>
+            document.querySelector("main").scrollWidth <=
+            document.querySelector("main").clientWidth + 1,
+        ),
+      );
+      if (width === 1366) await shot("lich-thang");
+    }
+    await nav("Tổng quan");
+    await page.getByLabel("Khoảng thống kê").selectOption("30");
+    await page.waitForFunction(
+      () => document.querySelectorAll(".activity-day").length === 30,
+    );
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setContentSize(1366, 768),
+    );
+    await shot("dashboard");
+    await nav("Lịch đăng bài");
+    await button("Hủy lịch").click();
+    await button("Xác nhận hủy lịch").click();
+    await page
+      .locator(".badge")
+      .getByText("Đã hủy", { exact: true })
+      .first()
+      .waitFor();
+    assert.equal(
+      await page.evaluate(
+        async () => (await window.api.listSchedules())[0].status,
+      ),
+      "cancelled",
+    );
+    assert.equal(
+      await page.evaluate(
+        async () => (await window.api.listHistory({})).length,
+      ),
+      0,
+    );
+  },
+);
+
+test(
+  "Real startup marks overdue schedule missed and explicit dispatch pauses without Facebook",
+  opts,
+  async (t) => {
+    const { openWorkspace } = require("../electron/storage/connection");
+    const { saveSchedule } = require("../electron/storage/snapshots");
+    const { page, nav } = await desktop(
+      t,
+      {
+        ...empty,
+        caption: "Lịch cũ",
+        groups: [
+          {
+            id: "g",
+            label: "Nhóm thử",
+            url: "https://facebook.com/groups/missed",
+          },
+        ],
+      },
+      1,
+      (dir) => {
+        const db = openWorkspace(dir);
+        try {
+          const now = Date.now();
+          saveSchedule(
+            db,
+            {
+              postId: db.prepare("SELECT id FROM posts").get().id,
+              groupIds: ["g"],
+              dueAt: now - 1000,
+            },
+            now - 3000,
+          );
+        } finally {
+          db.close();
+        }
+      },
+    );
+    await page
+      .getByRole("heading", { name: "Tổng quan", exact: true, level: 1 })
+      .waitFor();
+    assert.equal(
+      await page.evaluate(
+        async () => (await window.api.listHistory({})).length,
+      ),
+      0,
+    );
+    await nav("Lịch đăng bài");
+    await page.getByRole("button", { name: "Chi tiết", exact: true }).click();
+    await page.getByText("Lịch cũ", { exact: true }).waitFor();
+    await page
+      .getByRole("button", { name: "Chuẩn bị ngay", exact: true })
+      .click();
+    await page
+      .getByRole("heading", { name: "Hàng đợi", exact: true, level: 1 })
+      .waitFor();
+    await page
+      .getByText("Phiên Facebook không khả dụng.", { exact: false })
+      .first()
+      .waitFor();
+    const snapshot = await page.evaluate(async () => ({
+      schedules: await window.api.listSchedules(),
+      history: await window.api.listHistory({}),
+    }));
+    assert.equal(snapshot.schedules[0].status, "dispatched");
+    assert.equal(snapshot.history.length, 1);
+    assert.equal(snapshot.history[0].status, "paused");
+    await assert.rejects(
+      page.evaluate(
+        (id) => window.api.prepareMissed(id),
+        snapshot.schedules[0].id,
+      ),
+    );
+    assert.equal(
+      await page.evaluate(
+        async () => (await window.api.listHistory({})).length,
+      ),
+      1,
+    );
+  },
+);
+
+test(
+  "Large group directory: import, browse, select across pages and assign category",
+  opts,
+  async (t) => {
+    const { page, app, nav } = await desktop(t, {
+      ...empty,
+      caption: "Bản soạn",
+      folders: [{ id: "recent", name: "Cộng đồng", color: "#2563eb" }],
+    });
+    const button = (name) => page.getByRole("button", { name, exact: true });
+    await nav("Nhóm Facebook");
+    await button("Nhập nhóm Facebook").click();
+    const dialog = page.getByRole("dialog");
+    await dialog
+      .getByLabel("Hoặc dán mỗi URL nhóm trên một dòng")
+      .fill(
+        "https://facebook.com/groups/fixture\nhttps://m.facebook.com/groups/fixture?ref=1\nhttps://example.org/groups/not-facebook",
+      );
+    await button("Xem trước URL").click();
+    await dialog.getByText("Xem trước dữ liệu", { exact: true }).waitFor();
+    const shot = async (name) => {
+      if (!process.env.FT_PHASE65_SHOTS) return;
+      fs.mkdirSync(process.env.FT_PHASE65_SHOTS, { recursive: true });
+      await page.screenshot({
+        path: path.join(process.env.FT_PHASE65_SHOTS, name + ".png"),
+      });
+    };
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].setContentSize(1366, 768),
+    );
+    await shot("nhap-nhom");
+    await button("Xác nhận nhập").click();
+    await dialog.getByText("Kết quả nhập", { exact: true }).waitFor();
+    await button("Đóng").click();
+    const outcome = await page.evaluate(async () => {
+      const urls = Array.from(
+        { length: 10000 },
+        (_, i) => "https://facebook.com/groups/demo-" + i,
+      ).join("\n");
+      const before = performance.now();
+      const preview = await window.api.previewGroupUrls(urls);
+      const midpoint = performance.now();
+      let beats = 0;
+      const timer = setInterval(() => beats++, 10);
+      const result = await window.api
+        .commitGroupImport(preview.token)
+        .finally(() => clearInterval(timer));
+      return {
+        new: result.counts.new,
+        previewMs: midpoint - before,
+        commitMs: performance.now() - midpoint,
+        rendererTicks: beats,
+      };
+    });
+    assert.equal(outcome.new, 10000);
+    assert.ok(outcome.rendererTicks > 0);
+    t.diagnostic(JSON.stringify(outcome));
+    await nav("Tổng quan");
+    await nav("Nhóm Facebook");
+    await page.getByText(/10\.001 kết quả/).waitFor();
+    assert.equal(await page.locator("tbody tr").count(), 50);
+    await page
+      .getByLabel("Đánh dấu https://www.facebook.com/groups/demo-0", {
+        exact: true,
+      })
+      .check();
+    await button("Trang sau").click();
+    await page.getByText(/Trang 2\//).waitFor();
+    await page
+      .getByLabel("Đánh dấu https://www.facebook.com/groups/demo-49", {
+        exact: true,
+      })
+      .check();
+    await page
+      .getByText("Đã chọn 2 nhóm để thao tác", { exact: true })
+      .waitFor();
+    await button("Phân loại").click();
+    await page.getByLabel("Danh mục mới").selectOption("recent");
+    await button("Áp dụng danh mục").click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await page.getByLabel("Lọc theo danh mục").selectOption("recent");
+    await page.getByText(/2 kết quả/).waitFor();
+    await shot("quan-ly-nhom");
+    await nav("Bài viết");
+    await editor(page);
+    await button("Chọn nhóm").click();
+    const picker = page.getByRole("dialog");
+    await picker
+      .getByLabel("https://www.facebook.com/groups/demo-0", { exact: false })
+      .check();
+    await picker
+      .getByRole("button", { name: "Trang sau", exact: true })
+      .click();
+    await picker.getByText(/Trang 2\//).waitFor();
+    await picker
+      .getByLabel("https://www.facebook.com/groups/demo-49", { exact: false })
+      .check();
+    await button("Đã chọn (2)").click();
+    await shot("chon-nhom");
+    await button("Xác nhận lựa chọn (2)").click();
+    await page.waitForFunction(async () => {
+      const post = (await window.api.listPosts()).find((p) => p.is_current);
+      return (await window.api.getPost(post.id)).groups.length === 2;
+    });
   },
 );

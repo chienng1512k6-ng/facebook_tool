@@ -7,6 +7,8 @@ import {
   Empty,
   Modal,
 } from "../components/ui";
+import { GroupPicker } from "../components/GroupBrowser";
+
 export function ImageUploader({ photos, media, notify }) {
   const drag = React.useRef(null);
   const order = (ids) =>
@@ -104,9 +106,12 @@ export function Compose({
   busy,
   conn,
   saved,
+  beginSchedule,
 }) {
   const [preview, setPreview] = React.useState(false);
+  const [picker, setPicker] = React.useState(false);
   const selected = post.groups.filter((g) => g.archived_at === null);
+  const unavailable = post.groups.filter((g) => g.archived_at !== null);
   const [template, setTemplate] = React.useState(null);
   const groupIds = post.groups.map((g) => g.id);
   const apply = (t) => saveDraft({ body: t.body }).catch(notify);
@@ -117,6 +122,13 @@ export function Compose({
         detail="Soạn nội dung và chuẩn bị bài cho từng nhóm."
       >
         <Button onClick={() => go("compose")}>Về danh sách</Button>
+        <Button
+          icon="calendar"
+          onClick={beginSchedule}
+          disabled={!post.body.trim()}
+        >
+          Lên lịch đăng
+        </Button>
         <Button icon="file" onClick={() => setPreview(true)}>
           Xem trước
         </Button>
@@ -172,46 +184,38 @@ export function Compose({
           title="Nhóm của bài viết"
           action={<span className="count">{selected.length}</span>}
         >
-          {post.groups
-            .filter((g) => g.archived_at !== null)
-            .map((g) => (
-              <p key={g.id} role="status">
-                {g.label} đã lưu trữ và sẽ được bỏ qua.{" "}
-                <Button
-                  onClick={() =>
-                    saveDraft({
-                      groupIds: groupIds.filter((id) => id !== g.id),
-                    }).catch(notify)
-                  }
-                >
-                  Bỏ liên kết
-                </Button>
-              </p>
-            ))}
-          {data.groups.length ? (
-            <div className="choices">
-              {data.groups.map((g) => (
-                <label key={g.id}>
-                  <input
-                    type="checkbox"
-                    checked={groupIds.includes(g.id)}
-                    onChange={() =>
-                      saveDraft({
-                        groupIds: groupIds.includes(g.id)
-                          ? groupIds.filter((id) => id !== g.id)
-                          : [...groupIds, g.id],
-                      }).catch(notify)
-                    }
-                  />
-                  {g.label}
-                </label>
-              ))}
+          {unavailable.slice(0, 6).map((g) => (
+            <p key={g.id} role="status">
+              {g.label} đã lưu trữ và sẽ được bỏ qua.{" "}
+              <Button
+                onClick={() =>
+                  saveDraft({
+                    groupIds: groupIds.filter((id) => id !== g.id),
+                  }).catch(notify)
+                }
+              >
+                Bỏ liên kết
+              </Button>
+            </p>
+          ))}
+          {unavailable.length > 6 && (
+            <p>
+              {unavailable.length} nhóm đã lưu trữ. Mở bộ chọn để xem tất cả
+              liên kết.
+            </p>
+          )}
+          <Button onClick={() => setPicker(true)}>Chọn nhóm</Button>
+          {selected.slice(0, 8).map((g) => (
+            <div className="listrow" key={g.id}>
+              {g.label}
             </div>
-          ) : (
-            <>
-              <Empty title="Chưa có nhóm" icon="users" />
+          ))}
+          {selected.length > 8 && <p>Và {selected.length - 8} nhóm khác</p>}
+          {!data.groupCount && (
+            <p>
+              Chưa có nhóm.{" "}
               <Button onClick={() => go("groups")}>Quản lý nhóm</Button>
-            </>
+            </p>
           )}
           <hr />
           <p>
@@ -256,6 +260,17 @@ export function Compose({
       )}
       {saved === "Chưa lưu được thay đổi" && (
         <Button onClick={() => saveDraft({}).catch(notify)}>Thử lưu lại</Button>
+      )}
+      {picker && (
+        <GroupPicker
+          folders={data.folders}
+          selected={post.groups}
+          close={() => setPicker(false)}
+          confirm={(rows) => {
+            setPicker(false);
+            saveDraft({ groupIds: rows.map((g) => g.id) }, rows).catch(notify);
+          }}
+        />
       )}
       {preview && (
         <Modal title="Xem trước bài viết" close={() => setPreview(false)}>

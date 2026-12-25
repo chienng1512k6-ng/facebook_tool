@@ -12,7 +12,7 @@ const runStatuses = [
   "interrupted",
 ];
 
-function queueRepository(db) {
+function queueRepository(db,clock=Date.now) {
   function run(id) {
     if (typeof id !== "string" || !id.trim())
       throw new Error("ID lượt không hợp lệ.");
@@ -34,7 +34,7 @@ function queueRepository(db) {
     actor = "system",
     target = null,
     reason = null,
-    at = Date.now(),
+    at = clock(),
   ) {
     db.prepare(
       "INSERT INTO activity_logs(run_id,target_id,event_code,actor,reason_code,occurred_at) VALUES(?,?,?,?,?,?)",
@@ -66,10 +66,10 @@ function queueRepository(db) {
         `SELECT id FROM runs WHERE source_post_id=? AND schedule_id IS NULL
       AND (status IN ('queued','running','paused') OR created_at>=?) ORDER BY created_at DESC LIMIT 1`,
       )
-      .get(postId, Date.now() - 2000);
+      .get(postId, clock() - 2000);
     if (duplicate) return { id: duplicate.id, excluded, existing: true };
     const id = randomUUID(),
-      now = Date.now();
+      now = clock();
     const images = db
       .prepare(
         "SELECT asset_key,mime,original_name,byte_size FROM post_images WHERE post_id=? ORDER BY position",
@@ -122,7 +122,7 @@ function queueRepository(db) {
   }
   function claim(target) {
     const row = run(target.run_id),
-      now = Math.max(Date.now(), row.created_at);
+      now = Math.max(clock(), row.created_at);
     if (!["queued", "running"].includes(row.status)) return false;
     const result = db
       .prepare(
@@ -142,7 +142,7 @@ function queueRepository(db) {
         `UPDATE run_targets SET status=?,error_code=?,finished_at=max(started_at,?),
       prepared_at=CASE WHEN ?='prepared' THEN max(started_at,?) ELSE NULL END WHERE id=? AND status='running'`,
       )
-      .run(status, reason, Date.now(), status, Date.now(), target.id);
+      .run(status, reason, clock(), status, clock(), target.id);
     if (!result.changes) throw new Error("Tác vụ không còn đang chạy.");
     log(
       target.run_id,

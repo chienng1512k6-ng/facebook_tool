@@ -5,6 +5,7 @@ import { PostList } from "./pages/PostList";
 import { Compose } from "./pages/Compose";
 import { Templates } from "./pages/Templates";
 import { QueuePage } from "./pages/Queue";
+import { Schedules, ScheduleForm } from "./pages/Schedules";
 import { Operations } from "./pages/Operations";
 import { Empty, Toast, Button, Modal } from "./components/ui";
 import { errorText } from "./utils/status";
@@ -16,6 +17,9 @@ function App() {
   const [conn, setConn] = React.useState("unknown"),
     [notice, setNotice] = React.useState(""),
     [loadError, setLoadError] = React.useState("");
+  const [scheduleId, setScheduleId] = React.useState(null),
+    [scheduleDraft, setScheduleDraft] = React.useState(null);
+  const [info, setInfo] = React.useState("");
   const [excluded, setExcluded] = React.useState(null);
   const [runId, setRunId] = React.useState(null),
     [busy, setBusy] = React.useState(false),
@@ -38,7 +42,7 @@ function App() {
     setLoadError("");
     try {
       const [model, rows] = await Promise.all([
-        window.api.loadSettings(),
+        window.api.loadLibrary(),
         window.api.listPosts(),
       ]);
       current.current = committed.current = model;
@@ -60,6 +64,34 @@ function App() {
         if (revision === ticket) setConn("unknown");
       }
     };
+    const scheduleNotice = (event) => {
+      if (!event) return;
+      if (event.type === "missed")
+        setInfo(event.count + " lịch bị lỡ. Mở Lịch đăng bài để xử lý.");
+      if (event.type === "dispatched")
+        setInfo("Lịch đến hạn đã được chuyển vào hàng đợi.");
+      if (event.type === "blocked") setNotice(event.message);
+      if (event.type === "error")
+        setNotice(
+          "Không kiểm tra được lịch đến hạn. Ứng dụng sẽ thử kiểm tra lại.",
+        );
+    };
+    const offSchedule = window.api.onScheduleChanged(scheduleNotice);
+    window.api
+      .scheduleStartupNotice()
+      .then(scheduleNotice)
+      .catch(() => {});
+    const offNotice = window.api.onWorkspaceNotice((event) => {
+      const messages = {
+        paused:
+          "Lượt tạm dừng. Kiểm tra đăng nhập hoặc xác minh Facebook nếu cần.",
+        completed: "Đã chuẩn bị xong. Hãy kiểm tra các tab Facebook.",
+        partial_failed: "Lượt có nhóm gặp lỗi hoặc bị hủy.",
+        failed: "Không chuẩn bị được lượt. Kiểm tra chi tiết trong Lịch sử.",
+        interrupted: "Lượt bị gián đoạn. Hãy kiểm tra trước khi thử lại.",
+      };
+      if (messages[event.status]) setInfo(messages[event.status]);
+    });
     const off = window.api.onBrowserState((s) => {
       revision++;
       setConn(s);
@@ -73,6 +105,8 @@ function App() {
       revision++;
       clearInterval(timer);
       off();
+      offSchedule();
+      offNotice();
       window.removeEventListener("drop", block);
       window.removeEventListener("dragover", block);
     };
@@ -84,7 +118,7 @@ function App() {
     setSaved("Đang lưu…");
     const task = queue.current.then(async () => {
       const model = { ...committed.current, caption: next.caption, ...patch };
-      await window.api.saveSettings(model);
+      await window.api.saveLibrary(model);
       committed.current = model;
       if (current.current === next) {
         current.current = model;
@@ -156,14 +190,14 @@ function App() {
       if (token === version.current) setPostLoading(false);
     }
   }
-  function saveDraft(patch) {
+  function saveDraft(patch, selectedRows = []) {
     const before = draft.current;
     const row = { ...before, ...patch };
     if (patch.groupIds)
       row.groups = patch.groupIds.map(
         (id) =>
           before.groups.find((g) => g.id === id) || {
-            ...current.current.groups.find((g) => g.id === id),
+            ...selectedRows.find((g) => g.id === id),
             archived_at: null,
           },
       );
@@ -173,9 +207,13 @@ function App() {
     const task = queue.current.then(async () => {
       const retry = { ...failed.current.get(row.id), ...patch };
       try {
-        await window.api.savePost(row.id, retry);
+        const persisted = await window.api.savePost(row.id, retry);
+        if (draft.current === row) {
+          draft.current = persisted;
+          setPost(persisted);
+        }
         failed.current.delete(row.id);
-        if (draft.current === row) setSaved("Đã lưu trên máy");
+        if (draft.current === persisted) setSaved("Đã lưu trên máy");
         await refreshPosts();
       } catch (err) {
         failed.current.set(row.id, retry);
@@ -229,6 +267,7 @@ function App() {
         return;
       }
       setRunId(result.id);
+      if (!result.existing) setInfo("Đã tạo lượt trong hàng đợi.");
       go("queue");
       if (result.existing)
         notify(Error("Đã mở lượt hiện có, không tạo lượt trùng."));
@@ -243,7 +282,37 @@ function App() {
       setBusy(false);
     }
   }
+  async function beginSchedule() {
+    const id = post.id;
+    try {
+      await queue.current;
+      if (failed.current.has(id))
+        throw Error("Hãy lưu bài trước khi tạo lịch.");
+      const [savedPost, images] = await Promise.all([
+        window.api.getPost(id),
+        window.api.listImages(id),
+      ]);
+      if (!savedPost.body.trim())
+        throw Error("Bài cần có nội dung trước khi tạo lịch.");
+      setScheduleDraft({ post: savedPost, photos: images });
+    } catch (err) {
+      notify(err);
+    }
+  }
+  function openSchedule(id) {
+    setScheduleId(id);
+    go("schedule");
+  }
+  function openRun(id) {
+    setRunId(id);
+    go("queue");
+  }
   const props = {
+    scheduleId,
+    setScheduleId,
+    openSchedule,
+    openRun,
+    beginSchedule,
     page,
     go: navigate,
     data,
@@ -255,7 +324,7 @@ function App() {
     refreshPosts,
     reloadLibrary: async () => {
       await queue.current;
-      const model = await window.api.loadSettings();
+      const model = await window.api.loadLibrary();
       current.current = committed.current = model;
       setData(model);
     },
@@ -291,6 +360,7 @@ function App() {
       templates: Templates,
       queue: QueuePage,
       history: QueuePage,
+      schedule: Schedules,
     }[page] || Operations;
   return (
     <div
@@ -316,6 +386,29 @@ function App() {
           <p role="status">Đang tải dữ liệu…</p>
         )}
       </Shell>
+      {scheduleDraft && (
+        <ScheduleForm
+          {...scheduleDraft}
+          data={data}
+          notify={notify}
+          close={() => setScheduleDraft(null)}
+          onSaved={(id) => {
+            setScheduleDraft(null);
+            openSchedule(id);
+            setInfo("Đã lưu lịch chuẩn bị bài.");
+          }}
+        />
+      )}
+      {info && (
+        <div className="toast toast-info" role="status">
+          {info}
+          <Button
+            aria-label="Đóng trạng thái"
+            icon="x"
+            onClick={() => setInfo("")}
+          />
+        </div>
+      )}
       {excluded && (
         <Modal
           title="Bỏ qua nhóm không khả dụng?"

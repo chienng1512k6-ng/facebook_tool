@@ -3,8 +3,8 @@ const { snapshotRun } = require("./snapshots");
 const { queueRepository } = require("./queue-repository");
 const { historyService } = require("./history");
 
-function queueService(db, dir, emit = () => {}) {
-  const repo = queueRepository(db);
+function queueService(db, dir, emit = () => {}, clock=Date.now) {
+  const repo = queueRepository(db,clock);
   function commit(action, id) {
     const result = transaction(db, action);
     emit({ runId: id ?? result?.id ?? null });
@@ -35,7 +35,7 @@ function queueService(db, dir, emit = () => {}) {
     repo.setRun(
       id,
       status,
-      Math.max(Date.now(), run.started_at ?? run.created_at),
+      Math.max(clock(), run.started_at ?? run.created_at),
     );
     if (run.status !== status)
       repo.log(
@@ -66,9 +66,8 @@ function queueService(db, dir, emit = () => {}) {
         throw new Error("ID bài không hợp lệ.");
       return commit(() => repo.create(postId, acceptExcluded));
     },
-    // Invoked by the future scheduler only. The schedule's existing UNIQUE key prevents duplicate dispatch.
-    enqueueSchedule(id) {
-      const runId = snapshotRun(db, id, (runId) => repo.log(runId, "created"));
+    enqueueSchedule(id,options) {
+      const runId = snapshotRun(db, id, (runId) => repo.log(runId, "created"),options);
       emit({ runId });
       return runId;
     },
@@ -121,7 +120,7 @@ function queueService(db, dir, emit = () => {}) {
           "UPDATE run_targets SET status='cancelled',error_code=NULL,finished_at=max(coalesce(started_at,0),?) WHERE id=? AND status='queued'",
         );
         for (const target of waiting) {
-          if (update.run(Date.now(), target.id).changes)
+          if (update.run(clock(), target.id).changes)
             repo.log(id, "cancelled", "user", target.id, "user_request");
         }
         if (waiting.length) summarize(id);
@@ -175,7 +174,7 @@ function queueService(db, dir, emit = () => {}) {
         // The existing record_confirmation trigger adds the user event in this transaction.
         db.prepare(
           "UPDATE run_targets SET status='confirmed_posted',confirmed_at=max(prepared_at,?) WHERE id=? AND status='prepared'",
-        ).run(Date.now(), target.id);
+        ).run(clock(), target.id);
         return true;
       }, id),
   };

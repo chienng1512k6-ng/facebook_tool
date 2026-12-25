@@ -744,3 +744,24 @@ dialog .toast {
 .btn:focus-visible {
   outline-color: var(--chosen, var(--blue));
 }
+
+
+.calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border:1px solid var(--border);gap:1px;background:var(--border);margin:14px 0}
+.calendar>strong,.calendar-outside,.calendar>button{background:white;padding:8px;min-width:0;text-align:left}
+.calendar>button{border:0;min-height:65px;overflow:hidden}.calendar>button[aria-pressed=true]{background:#dceaff}
+.calendar>button span{display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;font-size:12px;color:#205bcc}
+.calendar-outside{background:#f4f6f9}.calendar>strong{font-size:12px}
+.activity-chart{display:flex;align-items:stretch;gap:4px;min-width:0;height:135px;margin-top:12px}
+.activity-day{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:end;text-align:center}
+.activity-day>div{flex:1;display:flex;align-items:end;justify-content:center;gap:2px;border-bottom:1px solid var(--border);min-height:0}
+.activity-day i{flex:1;max-width:26px}.activity-day small{font-size:10px;white-space:nowrap}
+.toast-info{bottom:72px}form fieldset.choices{border:1px solid var(--border);margin:12px 0;max-height:145px}
+
+
+.analytics-stats{grid-template-columns:repeat(4,minmax(0,1fr));margin:14px auto 16px}.analytics-stats .stat{padding:12px 15px}.activity-chart{margin-bottom:4px}.activity-day small{overflow:hidden;text-overflow:clip}
+
+
+.group-picker-rows{max-height:34vh;overflow:auto;margin:10px 0;overscroll-behavior:contain}.group-picker-rows .listrow{align-items:flex-start}.group-picker-rows small{display:block}.group-pager{margin:14px 0;flex-wrap:wrap}.group-pager+.actions{margin-top:10px}
+
+
+dialog:has(.import-counts){width:min(660px,90vw)}.import-counts{grid-template-columns:repeat(3,minmax(0,1fr) auto);gap:8px 10px;margin:12px 0}.import-counts dd{font-weight:700}.import-rows{max-height:23vh}.import-rows+.actions{margin-bottom:10px}

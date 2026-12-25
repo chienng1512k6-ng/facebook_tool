@@ -6,7 +6,13 @@ const { normalize } = require('./workspace-data');
 function workspaceService(dir, emit) {
   const db = openWorkspace(dir);
   const images = require('./post-images').postImages(db,dir);
+  const directory=require('./group-directory').groupDirectory(db);
   return {
+    directory,
+    loadLibrary:()=>{const page=directory.page();return {...repo.read(db,false),groups:page.rows.slice(0,4),groupCount:page.total};},
+    saveLibrary(data){const model=normalize({...data,groups:[]});transaction(db,()=>repo.write(db,model,{writeCaption:false,includeGroups:false}));},
+    schedules: require('./schedules').scheduleService(db,dir),
+    dashboard: days=>require('./dashboard').dashboard(db,days),
     images,
     queue: require('./queue-service').queueService(db,dir,emit),
     posts: postsRepository(db),

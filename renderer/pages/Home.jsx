@@ -1,8 +1,9 @@
 import { Intro, Panel, Icon, Button, Empty } from "../components/ui";
-export function Home({ data, posts, openEditor, go }) {
+import { Analytics } from "./Analytics";
+export function Home({ data, posts, openEditor, go, openRun, openSchedule }) {
   const active = posts.find((p) => p.is_current);
   const stats = [
-    ["users", "Nhóm đang hoạt động", data.groups.length, "groups", "blue"],
+    ["users", "Nhóm đang hoạt động", data.groupCount, "groups", "blue"],
     ["copy", "Mẫu nội dung", data.templates.length, "templates", "purple"],
     [
       "check",
@@ -32,6 +33,7 @@ export function Home({ data, posts, openEditor, go }) {
           </button>
         ))}
       </div>
+      <Analytics {...{ data, go, openRun, openSchedule }} />
       <section className="hero">
         <div>
           <span className="heroLabel">
