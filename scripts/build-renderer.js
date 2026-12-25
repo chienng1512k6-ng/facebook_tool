@@ -1,26 +1,15 @@
-// Transpile the renderer's .jsx files to plain .js ahead of time so the packaged
-// app needs no in-browser Babel. Each file is a classic script that shares state
-// only through window globals, so we transform per-file (bundle: false) — output
-// scope matches the old Babel-in-browser behaviour exactly.
-
-const esbuild = require('esbuild');
-const path = require('node:path');
-
-const rendererDir = path.join(__dirname, '..', 'renderer');
-const entries = ['tweaks-panel.jsx', 'brand.jsx', 'panes.jsx', 'app.jsx'];
-
-esbuild.build({
-  entryPoints: entries.map((f) => path.join(rendererDir, f)),
-  outdir: rendererDir,
-  bundle: false,
-  loader: { '.jsx': 'jsx' },
-  jsx: 'transform',           // React.createElement / React.Fragment (React is a global)
-  format: 'iife',
-  target: 'chrome110',
-  logLevel: 'info',
-}).then(() => {
-  console.log('Renderer JSX transpiled to .js');
-}).catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+const esbuild = require("esbuild");
+const path = require("node:path");
+const renderer = path.join(__dirname, "..", "renderer");
+esbuild
+  .build({
+    entryPoints: [path.join(renderer, "app.jsx")],
+    outfile: path.join(renderer, "app.js"),
+    bundle: true,
+    format: "iife",
+    target: "chrome110",
+    logLevel: "info",
+  })
+  .catch(() => {
+    process.exitCode = 1;
+  });

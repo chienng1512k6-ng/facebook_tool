@@ -1,308 +1,341 @@
-/* app.jsx — Multi-Post desktop app (dark). Design recreation (claude.ai/design)
-   wired to the real Electron backend: settings persistence, Facebook login via
-   Playwright, photo picker, and the multi-group fill run with live progress. */
-const { BrushMark, Wordmark, Ic, ComposePane, GroupsPane, RunDrawer } = window;
-const {
-  useTweaks,
-  TweaksPanel,
-  TweakSection,
-  TweakRadio,
-  TweakColor,
-  TweakToggle,
-} = window;
-
-const TWEAK_DEFAULTS = /*EDITMODE-BEGIN*/ {
-  accent: "#3a9be8",
-  density: "regular",
-  showMembers: true,
-}; /*EDITMODE-END*/
-
-function ConnPill({ state, onConnect }) {
-  if (state === "authenticated") return <span className="conn on">Đã đăng nhập Facebook</span>;
-  if (["login_required", "verification", "unknown"].includes(state))
-    return <span className="conn busy">{state === "verification" ? "Facebook yêu cầu xác minh" : "Trình duyệt đang mở · Chưa xác nhận đăng nhập"}</span>;
-  if (state === "connecting")
-    return (
-      <div className="conn busy">
-        <span className="spin">
-          <Ic.refresh size={14} />
-        </span>{" "}
-        Đang mở trình duyệt…
-      </div>
-    );
-  return (
-    <button className="conn off" onClick={onConnect}>
-      <span className="cdot" /> Mở Facebook
-    </button>
-  );
-}
+import { Shell } from "./layouts/Shell";
+import { Home } from "./pages/Home";
+import { Groups } from "./pages/Groups";
+import { PostList } from "./pages/PostList";
+import { Compose } from "./pages/Compose";
+import { Templates } from "./pages/Templates";
+import { QueuePage } from "./pages/Queue";
+import { Operations } from "./pages/Operations";
+import { Empty, Toast, Button, Modal } from "./components/ui";
+import { errorText } from "./utils/status";
 
 function App() {
-  const [t, setTweak] = useTweaks(TWEAK_DEFAULTS);
-  const dense = t.density === "compact";
-
-  const [caption, setCaption] = React.useState("");
-  const [photos, setPhotos] = React.useState([]);
-  const [groups, setGroups] = React.useState([]);
-  const [folders, setFolders] = React.useState([]);
-  const [templates, setTemplates] = React.useState([]);
-  const [sel, setSel] = React.useState(new Set());
-  const [conn, setConn] = React.useState("closed");
-  const [run, setRun] = React.useState({
-    open: false,
-    items: [],
-    done: 0,
-    total: 0,
-  });
-  const [loaded, setLoaded] = React.useState(false);
-
-  const [notice, setNotice] = React.useState("");
-  const [busy, setBusy] = React.useState(false);
-  const hydrated = React.useRef(false);
-  const timezone = React.useRef("Asia/Ho_Chi_Minh");
-  const active = React.useRef(false);
-
-  // ── load settings + subscribe to run progress ────────────────────────────
+  const [page, go] = React.useState("home"),
+    [data, setData] = React.useState(null),
+    [photos, setPhotos] = React.useState([]);
+  const [conn, setConn] = React.useState("unknown"),
+    [notice, setNotice] = React.useState(""),
+    [loadError, setLoadError] = React.useState("");
+  const [excluded, setExcluded] = React.useState(null);
+  const [runId, setRunId] = React.useState(null),
+    [busy, setBusy] = React.useState(false),
+    [saved, setSaved] = React.useState("Đã lưu trên máy");
+  const [posts, setPosts] = React.useState([]),
+    [post, setPost] = React.useState(null);
+  const opening = React.useRef(false);
+  const [editing, setEditing] = React.useState(false),
+    [postLoading, setPostLoading] = React.useState(false);
+  const draft = React.useRef(null),
+    version = React.useRef(0),
+    failed = React.useRef(new Map());
+  const current = React.useRef(null),
+    committed = React.useRef(null),
+    queue = React.useRef(Promise.resolve()),
+    running = React.useRef(false);
+  const notify = (err) =>
+    setNotice(errorText(err, "Không thể hoàn tất thao tác. Vui lòng thử lại."));
+  async function load() {
+    setLoadError("");
+    try {
+      const [model, rows] = await Promise.all([
+        window.api.loadSettings(),
+        window.api.listPosts(),
+      ]);
+      current.current = committed.current = model;
+      setData(model);
+      setPosts(rows);
+    } catch (err) {
+      setLoadError(errorText(err, "Không đọc được dữ liệu cục bộ."));
+    }
+  }
   React.useEffect(() => {
-    window.api.loadSettings().then((s) => {
-      setCaption(s.caption || "");
-      setFolders(s.folders);
-      timezone.current = s.timezone;
-      setTweak(s.appearance);
-      if (Array.isArray(s.templates)) setTemplates(s.templates);
-      const g = s.groups;
-      setGroups(g);
-      setSel(new Set(g.filter((x) => x.enabled).map((x) => x.id)));
-      setLoaded(true);
-    }).catch(error => setNotice(error.message));
-    window.api.listImages().then(showImages).catch(error => setNotice(error.message));
-    const stopProgress = window.api.onProgress(handleLine);
+    load();
     let revision = 0;
-    const stopState = window.api.onBrowserState(state => { revision++; setConn(state); });
     const refresh = async () => {
-      const before = ++revision;
+      const ticket = ++revision;
       try {
         const state = await window.api.browserState();
-        if (revision === before) setConn(state);
-      } catch { if (revision === before) setConn("unknown"); }
+        if (revision === ticket) setConn(state);
+      } catch {
+        if (revision === ticket) setConn("unknown");
+      }
     };
+    const off = window.api.onBrowserState((s) => {
+      revision++;
+      setConn(s);
+    });
     refresh();
     const timer = setInterval(refresh, 2500);
-    return () => { revision++; clearInterval(timer); stopProgress(); stopState(); };
-  }, []);
-
-  // ── persist caption + groups (enabled mirrors selection) ──────────────────
-  React.useEffect(() => {
-    if (!loaded) return;
-    if (!hydrated.current) { hydrated.current = true; return; }
-    const out = groups.map((g) => ({
-      id: g.id,
-      label: g.label,
-      url: g.url,
-      gid: g.gid,
-      folder: g.folder,
-      members: g.members,
-      duo: g.duo,
-      enabled: sel.has(g.id),
-    }));
-    window.api.saveSettings({ caption, groups: out, folders, templates, timezone:timezone.current, appearance:t }).catch(error => setNotice(error.message));
-  }, [caption, groups, sel, folders, templates, loaded, t]);
-
-  const handleLine = React.useCallback(({ index, state, reason }) => {
-    const reasons = { invalid_group: "URL nhóm sai hoặc trùng", session_unavailable: "Không có phiên Facebook khả dụng", fill_failed: "Không điền được bài. Kiểm tra tab Facebook." };
-    setRun(prev => {
-      const items = prev.items.map((item, i) => i === index ? { ...item, state, t: reasons[reason] || "" } : item);
-      return { ...prev, items, done: items.filter(item => item.state === "ready").length };
-    });
-  }, []);
-
-  // ── photos: real file picker + OS drag-and-drop; thumbnails + dims ────────
-  function showImages(rows) {
-    setPhotos(rows.map(p => ({ ...p, dims:"", duo:["#1d4e6b","#3b8fb8"] })));
-    rows.forEach(p => {
-      const image = new Image();
-      image.onload = () => setPhotos(prev => prev.map(row => row.id === p.id
-        ? { ...row, dims: image.naturalWidth+"×"+image.naturalHeight } : row));
-      image.src = p.preview;
-    });
-  }
-  const addPhotoPaths = paths => window.api.addImages(paths).then(showImages).catch(error => setNotice(error.message));
-  const orderPhotos = rows => window.api.orderImages(rows.map(p => p.id), photos.map(p => p.id)).then(showImages).catch(error => setNotice(error.message));
-  const addPhotos = async () => {
-    const files = await window.api.pickImages();
-    addPhotoPaths(files);
-  };
-
-  // ── stop the OS dropping a file from navigating the whole window ──────────
-  React.useEffect(() => {
-    const block = (e) => {
-      e.preventDefault();
-    };
-    window.addEventListener("dragover", block);
+    const block = (e) => e.preventDefault();
     window.addEventListener("drop", block);
+    window.addEventListener("dragover", block);
     return () => {
-      window.removeEventListener("dragover", block);
+      revision++;
+      clearInterval(timer);
+      off();
       window.removeEventListener("drop", block);
+      window.removeEventListener("dragover", block);
     };
   }, []);
-
-  const openExternal = (url) => window.api.openExternal(url).catch(() => setNotice("Không mở được liên kết nhóm."));
-
-  // ── connect (Facebook login) ──────────────────────────────────────────────
-  const connect = async () => {
+  function save(patch) {
+    const next = { ...current.current, ...patch };
+    current.current = next;
+    setData(next);
+    setSaved("Đang lưu…");
+    const task = queue.current.then(async () => {
+      const model = { ...committed.current, caption: next.caption, ...patch };
+      await window.api.saveSettings(model);
+      committed.current = model;
+      if (current.current === next) {
+        current.current = model;
+        setData(model);
+        setSaved("Đã lưu trên máy");
+      }
+    });
+    queue.current = task.catch(() => {
+      if (current.current === next) {
+        if (!Object.hasOwn(patch, "caption")) {
+          current.current = committed.current;
+          setData(committed.current);
+        }
+        setSaved("Chưa lưu được thay đổi");
+      }
+    });
+    return task;
+  }
+  const refreshPosts = async () => setPosts(await window.api.listPosts());
+  function navigate(destination) {
+    version.current++;
+    setEditing(false);
+    setPostLoading(false);
+    go(destination);
+  }
+  async function openEditor(id, operation = window.api.openPost) {
+    if (opening.current) return;
+    opening.current = true;
+    const token = ++version.current;
+    setPostLoading(true);
+    try {
+      await queue.current;
+      if (token !== version.current) return;
+      const target = await operation(id);
+      const [row, images] = await Promise.all([
+        window.api.getPost(target),
+        window.api.listImages(target),
+      ]);
+      await refreshPosts();
+      if (token !== version.current) return;
+      draft.current = row;
+      setPost(row);
+      setPhotos(images);
+      setEditing(true);
+      go("compose");
+      setSaved(
+        failed.current.has(target)
+          ? "Chưa lưu được thay đổi"
+          : "Đã lưu trên máy",
+      );
+      if (failed.current.has(target)) {
+        const retry = failed.current.get(target);
+        const recovered = { ...row, ...retry };
+        if (retry.groupIds)
+          recovered.groups = retry.groupIds.map(
+            (id) =>
+              row.groups.find((g) => g.id === id) || {
+                ...current.current.groups.find((g) => g.id === id),
+                archived_at: null,
+              },
+          );
+        draft.current = recovered;
+        setPost(recovered);
+      }
+    } catch (err) {
+      notify(err);
+    } finally {
+      opening.current = false;
+      if (token === version.current) setPostLoading(false);
+    }
+  }
+  function saveDraft(patch) {
+    const before = draft.current;
+    const row = { ...before, ...patch };
+    if (patch.groupIds)
+      row.groups = patch.groupIds.map(
+        (id) =>
+          before.groups.find((g) => g.id === id) || {
+            ...current.current.groups.find((g) => g.id === id),
+            archived_at: null,
+          },
+      );
+    draft.current = row;
+    setPost(row);
+    setSaved("Đang lưu…");
+    const task = queue.current.then(async () => {
+      const retry = { ...failed.current.get(row.id), ...patch };
+      try {
+        await window.api.savePost(row.id, retry);
+        failed.current.delete(row.id);
+        if (draft.current === row) setSaved("Đã lưu trên máy");
+        await refreshPosts();
+      } catch (err) {
+        failed.current.set(row.id, retry);
+        if (draft.current === row) setSaved("Chưa lưu được thay đổi");
+        throw err;
+      }
+    });
+    queue.current = task.catch(() => {});
+    return task;
+  }
+  async function changeStatus(id, status) {
+    await queue.current;
+    if (failed.current.has(id))
+      throw Error("Hãy lưu lại thay đổi của bài trước.");
+    await window.api.changePostStatus(id, status);
+    await refreshPosts();
+    navigate("compose");
+  }
+  async function connect() {
     setConn("connecting");
     try {
       setConn(await window.api.startLogin());
-    } catch {
-      setConn("closed");
-      setNotice("Không mở được Facebook. Kiểm tra Chrome hoặc Edge.");
+    } catch (err) {
+      notify(err);
+      setConn(await window.api.browserState().catch(() => "unknown"));
     }
-  };
-
-  const selectedGroups = groups.filter((g) => sel.has(g.id));
-  const canFill = conn === "authenticated" && sel.size > 0 && caption.trim().length > 0;
-
-  // ── fill run ──────────────────────────────────────────────────────────────
-  const startRun = async () => {
-    if (active.current) return;
-    active.current = true;
-    setBusy(true);
-    const items = selectedGroups.map((g) => ({
-      id: g.id,
-      label: g.label,
-      url: g.url,
-      state: "queued",
-      t: "",
-    }));
-    setRun({ open: true, items, done: 0, total: items.length });
+  }
+  async function media(method, ...args) {
+    const id = post.id,
+      token = version.current;
     try {
-      await window.api.runPost({
-        caption,
-        images: photos.map((p) => p.path),
-        groups: selectedGroups.map((g) => g.url),
+      const images = await window.api[method](id, ...args);
+      if (version.current === token) setPhotos(images);
+      await refreshPosts();
+    } catch (err) {
+      notify(err);
+    }
+  }
+  async function start(approvedId = null) {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    const id = approvedId ?? post.id;
+    try {
+      await queue.current;
+      if (failed.current.has(id))
+        throw Error("Bài chưa được lưu. Hãy lưu lại trước khi chuẩn bị.");
+      const result = await window.api.runPost(id, approvedId !== null);
+      if (result.needsConfirmation) {
+        setExcluded({ id, names: result.excluded });
+        return;
+      }
+      setRunId(result.id);
+      go("queue");
+      if (result.existing)
+        notify(Error("Đã mở lượt hiện có, không tạo lượt trùng."));
+      else if (result.excluded.length)
+        notify(
+          Error("Đã bỏ qua nhóm không khả dụng: " + result.excluded.join(", ")),
+        );
+    } catch (err) {
+      notify(err);
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }
+  const props = {
+    page,
+    go: navigate,
+    data,
+    posts,
+    post,
+    openEditor,
+    changeStatus,
+    saveDraft,
+    refreshPosts,
+    reloadLibrary: async () => {
+      await queue.current;
+      const model = await window.api.loadSettings();
+      current.current = committed.current = model;
+      setData(model);
+    },
+    applyTemplate: async (template) => {
+      const id = posts.find((p) => p.is_current)?.id;
+      if (!id) throw Error("Chưa có bài đang soạn. Hãy tạo bài mới từ mẫu.");
+      await queue.current;
+      await window.api.savePost(id, {
+        ...failed.current.get(id),
+        body: template.body,
       });
-    } catch (error) {
-      setNotice(error.message);
-      setRun(prev => ({ ...prev, items: prev.items.map(item => ["queued", "filling"].includes(item.state) ? { ...item, state: "failed" } : item) }));
-    } finally { active.current = false; setBusy(false); }
+      failed.current.delete(id);
+      await openEditor(id);
+    },
+    photos,
+    conn,
+    runId,
+    setRunId,
+    busy,
+    saved,
+    notify,
+    save,
+    connect,
+    start,
+    media,
+    open: (url) => window.api.openExternal(url).catch(notify),
   };
-  const closeRun = () => setRun((r) => ({ ...r, open: false }));
-
-  const primary = () => {
-    if (conn !== "authenticated")
-      return (
-        <button
-          className="btn-accent lg"
-          onClick={connect}
-          disabled={conn === "connecting"}
-        >
-          <Ic.link size={17} /> <span>Connect Facebook</span>
-        </button>
-      );
-    return (
-      <button className="btn-accent lg" onClick={startRun} disabled={!canFill || busy}>
-        <Ic.arrowR size={17} />{" "}
-        <span>
-          Fill {sel.size} group{sel.size === 1 ? "" : "s"}
-        </span>
-      </button>
-    );
-  };
-
-  const appStyle = {
-    "--accent": t.accent,
-    "--accent-soft": t.accent + "22",
-    "--accent-line": t.accent + "55",
-  };
-
+  const Page =
+    {
+      home: Home,
+      groups: Groups,
+      compose: editing ? Compose : PostList,
+      templates: Templates,
+      queue: QueuePage,
+      history: QueuePage,
+    }[page] || Operations;
   return (
-    <div className="desktop">
-      <div
-        className="app"
-        style={appStyle}
-        data-members={t.showMembers ? "1" : "0"}
-      >
-        {/* header */}
-        <header className="appbar">
-          <div className="brand">
-            <BrushMark size={40} radius={0.27} />
-            <Wordmark />
-          </div>
-          <div className="brand-tag">
-            Stage one caption + your photos into every selected Facebook group.
-          </div>
-          <div style={{ flex: 1 }} />
-          <div className="safety">
-            <Ic.lock size={14} /> Never posts — drafts only
-          </div>
-          <ConnPill state={conn} onConnect={connect} />
-          {primary()}
-        </header>
-
-        {notice && <div role="alert">{notice} <button onClick={() => setNotice("")}>Đóng</button></div>}
-        {/* workspace */}
-        <div className="work">
-          <section className="col col-left">
-            <ComposePane
-              caption={caption}
-              setCaption={setCaption}
-              templates={templates}
-              setTemplates={setTemplates}
-              photos={photos}
-              setPhotos={orderPhotos}
-              onAddPhotos={addPhotos}
-              onDropFiles={addPhotoPaths}
-              dense={dense}
+    <div
+      data-density={data?.appearance.density}
+      style={{ "--chosen": data?.appearance.accent }}
+    >
+      <Shell {...props}>
+        {loadError ? (
+          <>
+            <Empty title="Không thể tải không gian làm việc">{loadError}</Empty>
+            <Button onClick={load}>Thử lại</Button>
+          </>
+        ) : data ? (
+          postLoading ? (
+            <p role="status">Đang tải bài viết…</p>
+          ) : (
+            <Page
+              key={editing && page === "compose" ? post.id : page}
+              {...props}
             />
-          </section>
-          <section className="col col-right">
-            <GroupsPane
-              groups={groups}
-              setGroups={setGroups}
-              sel={sel}
-              setSel={setSel}
-              folders={folders}
-              setFolders={setFolders}
-              dense={dense}
-              onNotice={setNotice}
-              onOpen={openExternal}
-            />
-          </section>
-        </div>
-
-        <RunDrawer
-          open={run.open}
-          onClose={closeRun}
-          runItems={run.items}
-          done={run.done}
-          total={run.total}
-          onOpen={openExternal}
-        />
-      </div>
-
-      <TweaksPanel>
-        <TweakSection label="Appearance" />
-        <TweakColor
-          label="Accent"
-          value={t.accent}
-          options={["#3a9be8", "#4fae84", "#9a7ee0", "#d7a24c"]}
-          onChange={(v) => setTweak("accent", v)}
-        />
-        <TweakRadio
-          label="Density"
-          value={t.density}
-          options={["regular", "compact"]}
-          onChange={(v) => setTweak("density", v)}
-        />
-        <TweakSection label="Groups list" />
-        <TweakToggle
-          label="Show member counts"
-          value={t.showMembers}
-          onChange={(v) => setTweak("showMembers", v)}
-        />
-      </TweaksPanel>
+          )
+        ) : (
+          <p role="status">Đang tải dữ liệu…</p>
+        )}
+      </Shell>
+      {excluded && (
+        <Modal
+          title="Bỏ qua nhóm không khả dụng?"
+          close={() => setExcluded(null)}
+        >
+          <p>{excluded.names.join(", ")}</p>
+          <Button
+            primary
+            onClick={() => {
+              const id = excluded.id;
+              setExcluded(null);
+              start(id);
+            }}
+          >
+            Chuẩn bị cho nhóm còn lại
+          </Button>
+        </Modal>
+      )}
+      {notice && <Toast text={notice} close={() => setNotice("")} />}
     </div>
   );
 }
-
 ReactDOM.createRoot(document.getElementById("root")).render(<App />);

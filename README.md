@@ -65,3 +65,5 @@ DB là `facebook-tools.db` trong `app.getPath('userData')` (mặc định Window
 Lần nhập đầu sao lưu nguyên byte JSON vào `pre-sqlite-*/`. Sau chuyển đổi, JSON và .bak chỉ là bản cũ; sửa chúng không thay đổi ứng dụng. Nếu nhập thất bại, giữ nguyên DB, JSON, backup; sửa nguyên nhân được báo rồi mở lại. Nếu chỉ còn .bak, người dùng phải quyết định bản nào cần phục hồi trước. Không xóa DB để “chạy lại migration”.
 
 **Kiểm tra chỉ đọc:** mở bản sao DB bằng SQLite hỗ trợ STRICT, ở chế độ read-only (ví dụ `sqlite3 -readonly facebook-tools.db` nếu đã có CLI); chạy `PRAGMA integrity_check;`, `PRAGMA foreign_key_check;`, `SELECT version,name,source_kind FROM schema_migrations ORDER BY version;`. Kết quả mong đợi: `ok`, không có dòng lỗi FK, hai dấu schema/nguồn riêng biệt. Xem [schema và ERD](docs/storage.md) và [DDL đầy đủ](electron/storage/schema.sql).
+
+**Giai đoạn 4:** sau khi nâng cấp thành công sẽ có thêm dấu phiên bản 3 (`post_groups`). Trang **Bài viết** mở danh sách bản nháp; **Tổng quan** mở lại bài đang soạn gần nhất. Nhóm mặc định chỉ được sao chép lúc tạo bài mới. Xem các quy tắc nâng cấp và lưu trữ trong [tài liệu kho dữ liệu](docs/storage.md).
