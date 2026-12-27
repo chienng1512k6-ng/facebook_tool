@@ -11,7 +11,7 @@
 | templates | PK id; tên, nội dung, loại, thứ tự. Cho phép hai mẫu cùng tên. |
 | posts | PK id; FK mẫu có thể NULL, nội dung độc lập, draft/archived. Unique index một phần cho bản đang soạn. |
 | post_images | PK id; FK bài CASCADE; UNIQUE(post_id, position); asset_key, tên gốc, kích thước và MIME. Xóa liên kết không xóa file. |
-| schedules | PK id; FK bài RESTRICT; due_at + timezone IANA; trạng thái và snapshot nội dung/ảnh. |
+| schedules | PK id; FK bài SET NULL từ migration 9; due_at + timezone IANA; trạng thái và snapshot nội dung/ảnh. |
 | schedule_groups | PK(schedule_id,group_id); UNIQUE(schedule_id,position); lịch xóa cascade liên kết, nhóm không bị xóa theo. |
 | runs | PK id; UNIQUE(schedule_id) chống tạo hai lượt; FK bài nguồn SET NULL. Snapshot độc lập với bài và lịch. |
 | run_targets | PK id; FK lượt/nhóm; UNIQUE theo vị trí hoặc URL trong lượt; tên và URL snapshot, trạng thái, số lần thử, thời điểm chuẩn bị và xác nhận riêng. |
@@ -122,14 +122,16 @@ Danh bạ truy vấn theo trang 50/100, có account_id/archived_at để tận d
 |---|---|---|
 | Tổng quan | Xem thống kê, không xóa | Không thêm xóa từ thống kê. |
 | Nhóm Facebook | Lưu trữ theo nhóm/lô, khôi phục; xóa danh mục | Xóa vĩnh viễn nhóm hoạt động hoặc đã lưu trữ, từng nhóm/lô. Chặn nếu còn liên kết bài, lịch hoặc tác vụ chờ/đang chạy/gián đoạn. Đích lịch sử giữ nguyên snapshot, group_id có thể thành NULL. Xóa danh mục trả nhóm về chưa phân loại qua FK. |
-| Bài viết | Lưu trữ, khôi phục; bỏ liên kết ảnh trong trình soạn | Xóa từng bài/lô kể cả bản lưu trữ. Bất kỳ lịch nào còn tham chiếu bài đều chặn. Liên kết ảnh/nhóm của bài bị xóa theo CASCADE; source_post_id của lượt thủ công có thể NULL, snapshot và log giữ nguyên. |
+| Bài viết | Lưu trữ, khôi phục; bỏ liên kết ảnh trong trình soạn | Xóa từng bài/lô kể cả bản lưu trữ khi không còn lịch scheduled/missed hoặc lượt chưa kết thúc/chưa rõ kết quả. Lịch cancelled hoặc dispatched có lượt đã kết thúc được giữ, post_id thành NULL. Liên kết ảnh/nhóm của bài bị xóa theo CASCADE; source_post_id của lượt thành NULL, snapshot, kết quả, log và tệp ảnh giữ nguyên. |
 | Mẫu nội dung | Xóa mẫu có xác nhận | Xóa theo ID; FK nguồn mẫu trong bài thành NULL. Nội dung đã sao chép vẫn còn. |
 | Lịch đăng | Hủy hoặc bỏ qua, giữ snapshot | Xóa lịch scheduled/missed/cancelled chưa sinh lượt; schedule_groups theo CASCADE. Chặn dispatched/đã có run, kể cả lượt đã xong. |
 | Hàng đợi | Hủy tác vụ chưa chạy, tạm dừng và thử lại | Giữ nguyên; không thêm xóa lượt hoặc tác vụ. |
 | Lịch sử | Đọc snapshot và xác nhận đã đăng | Không xóa. |
 | Cài đặt | Thiết lập cục bộ, không xóa | Không thêm đặt lại hoặc dọn dữ liệu. |
 
-Một transaction cho mỗi yêu cầu xóa. Bản ghi bị ràng buộc hoặc không còn tồn tại được báo riêng; chỉ xóa mục hợp lệ. Lỗi SQLite bất ngờ rollback tất cả thay đổi của lô. Không thay đổi key/trigger, không ngắt thao tác Facebook, không xóa tệp media hoặc rời nhóm Facebook. Nhóm đã bị xóa khỏi danh bạ không còn khả dụng để thử lại, nhưng snapshot lịch sử vẫn đọc được.
+Một transaction cho mỗi yêu cầu xóa. Bản ghi bị ràng buộc hoặc không còn tồn tại được báo riêng; chỉ xóa mục hợp lệ. Lỗi SQLite bất ngờ rollback tất cả thay đổi của lô. Không ngắt thao tác Facebook, không xóa tệp media hoặc rời nhóm Facebook. Nhóm đã bị xóa khỏi danh bạ không còn khả dụng để thử lại, nhưng snapshot lịch sử vẫn đọc được.
+
+Migration 9 chỉ thay liên kết schedules.post_id bằng FK nullable ON DELETE SET NULL, giữ nguyên ID lịch, schedule_groups, runs.schedule_id và các trigger snapshot. Thêm/copy/drop/rename cột trong transaction hiện có, luôn bật foreign_keys, không drop bảng cha nên không kích hoạt CASCADE xóa nhóm lịch. Quy tắc xóa chặn cả lượt thủ công và lượt từ lịch có trạng thái queued/running/paused/interrupted hoặc đích queued/running/sending/interrupted/unknown; lịch dispatched thiếu lượt cũng bị chặn để kiểm tra dữ liệu. Việc xóa bài không thay đổi thống kê lượt hoặc kết quả cũ.
 
 ### Đề xuất dọn lịch sử — chưa triển khai, cần duyệt riêng
 

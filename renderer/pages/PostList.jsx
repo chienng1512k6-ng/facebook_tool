@@ -201,7 +201,7 @@ export function PostList({
       {deletion && (
         <DeleteRecords
           title="Xóa vĩnh viễn bài viết?"
-          description="Bài có lịch tham chiếu sẽ được giữ. Snapshot, lịch sử và tệp ảnh không bị xóa."
+          description="Có thể xóa bài khi các lượt đã kết thúc và không còn lịch chờ hoặc bị lỡ. Lịch sử, kết quả và tệp ảnh vẫn được giữ."
           ids={deletion}
           close={() => setDeletion(null)}
           remove={(ids) => removeRecords("posts", ids)}

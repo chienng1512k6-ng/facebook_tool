@@ -81,7 +81,7 @@ test(
       .getByRole("button", { name: "Xóa vĩnh viễn", exact: true })
       .click();
     await modal.getByText("Đã xóa 1 · Bị chặn 1 · Không còn 0").waitFor();
-    await modal.getByText(/Bài viết còn lịch tham chiếu/).waitFor();
+    await modal.getByText(/Bài viết còn lịch đang chờ hoặc bị lỡ/).waitFor();
     await shot("ket-qua-xoa");
     await button("Đóng kết quả").click();
     await nav("Lịch đăng bài");

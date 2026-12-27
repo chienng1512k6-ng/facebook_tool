@@ -105,6 +105,11 @@ function migrateSubmitClicked(db) {
   db.prepare("INSERT INTO schema_migrations(version,name,applied_at,source_kind) VALUES(8,'submit_clicked',?,'schema')").run(Date.now());
 }
 
+function migrateDetachablePosts(db) {
+  db.exec(fs.readFileSync(path.join(__dirname,'detachable-posts.sql'),'utf8'));
+  db.prepare("INSERT INTO schema_migrations(version,name,applied_at,source_kind) VALUES(9,'detachable_posts',?,'schema')").run(Date.now());
+}
+
 function openWorkspace(dir) {
   const file = path.join(dir,'facebook-tools.db');
   const db = new DatabaseSync(file);
@@ -116,7 +121,7 @@ function openWorkspace(dir) {
       if (tables.length) {
         if (!tables.some(t => t.name==='schema_migrations')) throw new Error('Database không nhận diện được.');
         const markers = db.prepare('SELECT version,source_kind FROM schema_migrations ORDER BY version').all();
-        if (markers.length<2 || markers.length>8 || markers[0].version!==1 || markers[0].source_kind!=='schema' ||
+        if (markers.length<2 || markers.length>9 || markers[0].version!==1 || markers[0].source_kind!=='schema' ||
             markers[1].version!==2 || !['fresh_install','legacy_json'].includes(markers[1].source_kind) ||
             markers.slice(2).some((marker,i)=>marker.version!==i+3 || marker.source_kind!=='schema'))
           throw new Error('Phiên bản schema hoặc dấu chuyển dữ liệu chưa được hỗ trợ.');
@@ -126,6 +131,7 @@ function openWorkspace(dir) {
         if(markers.length<6)migrateExecutionSteps(db);
         if(markers.length<7)migrateReconcile(db);
         if(markers.length<8)migrateSubmitClicked(db);
+        if(markers.length<9)migrateDetachablePosts(db);
         verify(db);
         return;
       }
@@ -144,6 +150,7 @@ function openWorkspace(dir) {
       migrateExecutionSteps(db);
       migrateReconcile(db);
       migrateSubmitClicked(db);
+      migrateDetachablePosts(db);
       verify(db);
       mark.run(2,'initial_workspace',now,source.kind,source.digest);
     });

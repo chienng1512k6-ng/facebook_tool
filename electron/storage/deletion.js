@@ -6,8 +6,23 @@ const resources = {
     label: "title",
     checks: [
       [
-        "SELECT 1 FROM schedules WHERE post_id=? LIMIT 1",
-        "Bài viết còn lịch tham chiếu. Xóa lịch chưa sinh lượt trước, hoặc giữ bài ở trạng thái lưu trữ.",
+        "SELECT 1 FROM schedules WHERE post_id=? AND status IN ('scheduled','missed') LIMIT 1",
+        "Bài viết còn lịch đang chờ hoặc bị lỡ. Hủy hoặc xóa các lịch này trước khi xóa bài.",
+      ],
+      [
+        `SELECT 1 FROM runs r LEFT JOIN schedules s ON s.id=r.schedule_id
+        WHERE coalesce(r.source_post_id,s.post_id)=? AND (
+          r.status IN ('queued','running','paused','interrupted') OR EXISTS (
+            SELECT 1 FROM run_targets t WHERE t.run_id=r.id
+            AND t.status IN ('queued','running','sending','interrupted','unknown')
+          )
+        ) LIMIT 1`,
+        "Bài viết còn lượt chờ, đang xử lý, tạm dừng hoặc chưa rõ kết quả. Mở Hàng đợi để xử lý trước khi xóa bài.",
+      ],
+      [
+        `SELECT 1 FROM schedules s WHERE s.post_id=? AND s.status='dispatched'
+        AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.schedule_id=s.id) LIMIT 1`,
+        "Lịch đã chuyển vào hàng đợi nhưng không tìm thấy lượt xử lý. Cần kiểm tra dữ liệu lịch trước khi xóa bài.",
       ],
     ],
   },
