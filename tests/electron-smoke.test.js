@@ -50,6 +50,7 @@ test('Electron main SQLite and native file drop', { skip: !process.env.FT_SMOKE 
   await reopened.getByRole('button',{name:'Bài viết',exact:true}).click();
   await reopened.getByRole('button',{name:'Mở bài chưa đặt tên'}).click();
   await reopened.getByText('dropped.png',{exact:true}).first().waitFor();
+  await reopened.waitForFunction(() => document.querySelector('.photo img')?.naturalWidth > 0);
   assert.equal(await reopened.locator('textarea').first().inputValue(),'Nội dung còn sau khi mở lại');
   assert.equal(await reopened.evaluate(() => typeof process),'undefined');
 });

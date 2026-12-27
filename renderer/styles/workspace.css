@@ -91,23 +91,9 @@ header > span,
   min-height: 76px;
 }
 .logo {
-  border-radius: 10px;
-  display: grid;
-  place-content: center;
-  background: #3376ff;
-  color: #fff;
   width: 37px;
   height: 37px;
-  position: relative;
-  font: bold 27px var(--font);
-  font-style: italic;
-}
-.logo span {
-  position: absolute;
-  bottom: 1px;
-  right: 4px;
-  font-size: 17px;
-  color: #b6d5ff;
+  flex: 0 0 37px;
 }
 nav small {
   display: block;

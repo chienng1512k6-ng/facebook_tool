@@ -1,13 +1,23 @@
 const { app, BrowserWindow, ipcMain, dialog, powerMonitor, screen, nativeImage } = require('electron');
 const { normalBounds, lockInteractiveResize } = require('./window-layout');
 const path = require('node:path');
+const fs = require('node:fs');
 const {Worker}=require('node:worker_threads');
 const { scheduler } = require('./scheduler');
 const { collector } = require('./chrome-group-collector');
 const { queueWorker } = require('./queue-worker');
 const { workspaceService } = require('./storage/service');
-const { pathToFileURL } = require('node:url');
+const { fileURLToPath, pathToFileURL } = require('node:url');
 const { groupUrl } = require('./validation');
+
+// Product metadata can change without moving existing databases or browser profiles.
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  const legacyData = path.join(app.getPath('appData'), 'Multi-Post');
+  fs.mkdirSync(legacyData, { recursive: true });
+  app.setPath('userData', legacyData);
+}
+app.setName('Facebook Tools');
+if (process.platform === 'win32') app.setAppUserModelId('com.multipost.app');
 
 // No bundled Chromium: poster.js drives the user's installed Chrome/Edge via
 // Playwright's `channel` option, so there is no browser to point Playwright at.
@@ -40,11 +50,24 @@ function queueEvent(event) {
 }
 const pickedImages = new Set();
 const entry = path.join(__dirname, '..', 'renderer', 'index.html');
+const entryHost = pathToFileURL(entry).host;
+
+function isRendererDocument(value) {
+  try {
+    const url = new URL(value);
+    // Chromium can leave ~ unescaped in a Windows 8.3 path while Node encodes
+    // it as %7E. Compare the decoded path, not the spelling of the file URL.
+    return url.protocol === 'file:' && url.host === entryHost &&
+      !url.search && !url.hash && fileURLToPath(url) === entry;
+  } catch {
+    return false;
+  }
+}
 
 function handle(channel, fn) {
   ipcMain.handle(channel, (event, ...args) => {
     if (!win || win.isDestroyed() || event.sender !== win.webContents ||
-        event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== pathToFileURL(entry).href)
+        event.senderFrame !== win.webContents.mainFrame || !isRendererDocument(event.senderFrame.url))
       throw new Error('Nguồn IPC không hợp lệ.');
     return fn(event, ...args);
   });
@@ -58,7 +81,7 @@ function createWindow() {
     maximizable: true,
     fullscreenable: false,
     backgroundColor: '#F5F7FB',
-    icon: path.join(__dirname, '..', 'icon.svg.png'),
+    icon: path.join(__dirname, '..', 'renderer', 'assets', 'facebook-tools.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

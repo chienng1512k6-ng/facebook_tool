@@ -355,8 +355,10 @@ test(
   async (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ft-chrome-ui-"));
     const { _electron } = require("playwright");
+    const executablePath = process.env.FT_PACKAGED_EXE;
     const app = await _electron.launch({
-      args: [".", "--user-data-dir=" + dir],
+      executablePath,
+      args: [...(executablePath ? [] : ["."]), "--user-data-dir=" + dir],
     });
     t.after(async () => {
       await app.close();
@@ -369,6 +371,16 @@ test(
       const { chromium } = requireLocal("playwright"),
         poster = requireLocal("./electron/poster.js");
       const launch = chromium.launchPersistentContext.bind(chromium);
+      const tried = [];
+      chromium.launchPersistentContext = async (_dir, { channel }) => {
+        tried.push(channel);
+        throw new Error("Fixture: missing browser");
+      };
+      let unavailable;
+      try { await poster.openLogin(app.getPath("userData") + "/fixture-chrome"); }
+      catch (error) { unavailable = error.message; }
+      if (tried.join(",") !== "chrome,msedge" || !unavailable?.includes("Chrome hoặc Edge"))
+        throw new Error("Missing-browser fallback did not report a user-facing error");
       chromium.launchPersistentContext = async (dir) => {
         const context = await launch(dir, {
           channel: "chrome",

@@ -6,9 +6,7 @@ export function Shell({ page, go, conn, children }) {
     <div className="shell">
       <aside>
         <div className="brand">
-          <b className="logo">
-            F<span>›</span>
-          </b>
+          <img className="logo" src="assets/facebook-tools.svg" alt="" />
           Facebook Tools
         </div>
         <nav aria-label="Điều hướng chính">

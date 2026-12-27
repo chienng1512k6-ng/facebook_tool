@@ -1,38 +1,18 @@
-# Facebook Tools
+# Hướng dẫn phát triển Facebook Tools
 
-## Project overview
+## Phạm vi và công nghệ
 
-Develop a desktop application for managing and preparing
-Facebook group posts, based on elohalili/multi-post.
+Facebook Tools là ứng dụng desktop quản lý nhóm và chuẩn bị bài viết Facebook, phát triển từ [elohalili/multi-post](https://github.com/elohalili/multi-post). Dự án dùng Electron, Node.js, Playwright và SQLite. SQLite đã được triển khai, không còn là hạng mục dự kiến.
 
-## Technology stack
+## Quy tắc phát triển
 
-- Electron
-- Node.js
-- Playwright
-- SQLite (planned)
+- Giữ các chức năng đang hoạt động và dùng tiếng Việt cho giao diện.
+- Tách các mô-đun theo trách nhiệm; không thêm phụ thuộc nếu không cần thiết.
+- Không lưu mật khẩu Facebook dạng văn bản thuần. Bảo vệ phiên đăng nhập hiện có và không đưa hồ sơ trình duyệt hay dữ liệu phiên vào Git.
+- Phải có xác nhận chủ động của người dùng trước khi đăng bài. Chọn và xác nhận chế độ đăng cho một lượt hoặc cấu hình lịch cho phép chạy trong phạm vi các đích đã chọn; thao tác chỉ chuẩn bị không cấp quyền đăng.
+- Tôn trọng quyền truy cập, điều khoản Facebook và quy định của nhóm.
+- Kiểm thử sau mỗi thay đổi lớn và ghi lại các quyết định kiến trúc quan trọng.
 
-## Development rules
+## Phạm vi hiện có
 
-- Preserve existing working functionality.
-- Use Vietnamese for the user interface.
-- Keep modules separated by responsibility.
-- Do not store Facebook passwords in plain text.
-- Preserve existing browser login sessions securely.
-- Require user confirmation before publishing posts.
-- Respect Facebook permissions and group rules.
-- Test functionality after every major change.
-- Do not introduce unnecessary dependencies.
-- Document important architectural decisions.
-
-## Planned features
-
-- Dashboard
-- Facebook group management
-- Post management
-- Content templates
-- Multiple image attachments
-- Post scheduling
-- Job queue
-- Post history and statistics
-- Application settings
+Ứng dụng có Tổng quan, Nhóm Facebook, Bài viết, Mẫu nội dung, Lịch đăng bài, Hàng đợi, Lịch sử và Cài đặt. Bài viết hỗ trợ nhiều ảnh. Xem [hướng dẫn sử dụng](README.md) và [kiến trúc, lưu trữ](docs/storage.md) để biết hành vi và giới hạn.

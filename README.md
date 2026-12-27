@@ -1,77 +1,92 @@
-# Multi-Post
+# Facebook Tools
 
-Standalone desktop app. Write a caption, attach one or more photos, pick which
-Facebook groups to post to, then:
+Ứng dụng desktop hỗ trợ quản lý danh bạ nhóm, soạn nội dung, chuẩn bị bài hoặc bấm **Đăng** lên các nhóm Facebook đã chọn. Ứng dụng sử dụng hồ sơ Chrome/Edge riêng trên máy, không lưu mật khẩu vào SQLite và không cho biết bài đã được Facebook xuất bản chỉ vì đã bấm nút Đăng.
 
-1. **Open Facebook & log in** — opens your installed Google Chrome (or Microsoft
-   Edge) on the FB login page. Log in once; the session is remembered for next time.
-2. **Prepare only** — fills the composer and leaves the final action to you.
-   **Publish** — after you approve a run or explicitly choose Publish for a
-   schedule, the app clicks Post for each eligible group and records whether
-   the click completed, not whether Facebook published the post.
+## Cài đặt và chạy từ mã nguồn
 
-The app drives your own installed browser —
-**Google Chrome or Microsoft Edge must be installed** on the machine.
+- Máy Windows x64 để chạy và đóng gói bản Windows; có Google Chrome hoặc Microsoft Edge để kết nối Facebook.
+- Dùng Node.js có `node:sqlite` để chạy kiểm thử từ terminal (môi trường đối chiếu: Node 26.13.0, npm 11.20.0). Electron 45.8.2 dùng Node riêng; không cài trình điều khiển SQLite bổ sung.
+- Dùng npm và lockfile của dự án. Không cần tải Chromium của Playwright.
 
-## Run from source (dev)
-
-```bash
+```powershell
 npm ci
 npm start
 ```
 
-## Build installers
+`npm start` build renderer trước khi mở cửa sổ. Khi chạy không có cờ hồ sơ thử nghiệm, ứng dụng mở kho dữ liệu thật của người dùng; lần đầu có thể nhập dữ liệu JSON cũ.
 
-```bash
+## Kết nối Facebook
+
+Vào **Cài đặt → Mở Facebook**. Ứng dụng thử Chrome trước, rồi Edge nếu không mở được Chrome; không gắn vào cửa sổ trình duyệt cá nhân đang chạy. Tự đăng nhập trong cửa sổ vừa mở và xử lý xác minh nếu Facebook yêu cầu. Trình duyệt đã mở không đồng nghĩa tài khoản đã đăng nhập. Lần sau ứng dụng dùng lại hồ sơ riêng đã lưu, trừ khi phiên đã hết hạn hoặc bị Facebook thu hồi.
+
+## Quản lý nhóm
+
+- Thêm nhóm bằng URL trực tiếp, phân loại, tìm kiếm theo tên/URL, lọc và phân trang. Lựa chọn mặc định của danh bạ chỉ được sao chép khi tạo bài mới.
+- **Nhập nhóm Facebook**: chọn CSV, JSON, TXT hoặc dán URL, xem trước nhóm hợp lệ, trùng hay thiếu định danh, sau đó xác nhận nhập. Xem [định dạng, giới hạn và quy tắc đối chiếu](docs/storage.md#nhập-danh-bạ-nhóm).
+- **Lấy nhóm từ Chrome**: trong Chrome do ứng dụng mở, tự chọn Profile/Fanpage, mở danh sách nhóm đã tham gia rồi chọn đúng tab và xác nhận tên nguồn. Chỉ dùng khi được phép thu thập tự động. Có thể dừng; các lô đã lưu vẫn còn. Bộ lọc **Nhóm tham gia** hiển thị nhóm quan sát được, không chứng minh quyền thành viên hoặc danh sách đầy đủ. Tính năng này không hỗ trợ Edge.
+- Có thể lưu trữ/khôi phục nhóm theo lô. Xóa vĩnh viễn bị chặn nếu còn quan hệ nghiệp vụ; thao tác này không rời nhóm trên Facebook.
+
+## Bài viết và mẫu
+
+Tạo bản nháp trong **Bài viết**, nhập tiêu đề và nội dung, chọn hoặc kéo thả nhiều ảnh. Có thể xem trước, đổi thứ tự, bỏ ảnh và chọn nhóm riêng cho bài. Hộp chọn nhóm hỗ trợ lọc, chọn theo trang hoặc toàn bộ kết quả lọc; kiểm tra phạm vi và tổng số nhóm trước khi lưu. Bản nháp tự lưu, nhưng nên chờ báo đã lưu trước khi tiếp tục. Nhân bản tạo bài độc lập mà không sao chép lịch hay lượt. Lưu trữ bài không xóa ảnh.
+
+Tạo, phân loại và tìm kiếm mẫu trong **Mẫu nội dung**. Có thể tạo bài từ mẫu hoặc áp dụng vào bài đang sửa; xác nhận nếu thay nội dung đã có. Nội dung được sao chép, vì vậy sửa/xóa mẫu không đổi các bài đã tạo.
+
+## Chế độ thực thi, lịch và lịch sử
+
+- **Chỉ chuẩn bị**: điền nội dung và chuyển ảnh vào trình soạn, không bấm Đăng. Nếu bạn tự đăng, có thể xác nhận thủ công trong ứng dụng.
+- **Đăng** / **Đăng lên Facebook**: chỉ dùng khi bạn chủ động cấp quyền cho lượt hoặc lịch. Sau các kiểm tra trước gửi, ứng dụng bấm nút Đăng trong đúng hộp thoại. **Đã bấm Đăng thành công** chỉ xác nhận thao tác click, không xác minh bài đã xuất bản hay được duyệt. Ứng dụng không xác minh số lượng ảnh tải lên và không chờ tín hiệu xuất bản sau click.
+- **Lịch đăng bài**: lưu nội dung, ảnh theo thứ tự và nhóm riêng cho lịch. Sửa bài nguồn không làm đổi lịch. Lịch chỉ được kiểm tra khi ứng dụng chạy; lịch bị lỡ cần được xử lý thủ công, không tự chạy bù.
+- **Hàng đợi**: xử lý từng đích, hỗ trợ tạm dừng, tiếp tục và hủy đích chưa chạy. Khi tình trạng sau gửi chưa rõ, kiểm tra trên Facebook trước khi xác nhận hoặc chủ động thử lại; ứng dụng không tự click lại.
+- **Lịch sử**: tra cứu bản chụp, kết quả và chẩn đoán từng đích. **Tổng quan** phân biệt số đích đã chuẩn bị, đã bấm Đăng, xác nhận và lỗi; số lần click không phải số bài Facebook đã xuất bản.
+
+## Dữ liệu, sao lưu và nâng cấp
+
+Trên Windows, dữ liệu mặc định nằm tại `%APPDATA%\Multi-Post`: database `facebook-tools.db`, ảnh trong `media/` và hồ sơ trình duyệt trong `chrome-profile/`. Không nằm trong thư mục cài đặt. Giữ nguyên định danh `com.multipost.app` và tên EXE nội bộ `Multi-Post.exe` để tương thích nâng cấp.
+
+1. Đóng ứng dụng và cửa sổ Chrome/Edge do ứng dụng quản lý.
+2. Sao lưu nguyên thư mục dữ liệu vào nơi được bảo vệ, kể cả các tệp SQLite phụ nếu có. Hồ sơ trình duyệt có dữ liệu phiên nhạy cảm, không chia sẻ hoặc đưa lên Git.
+3. Cài bản mới lên bản cũ. Nếu cần khôi phục, đóng ứng dụng, giữ riêng bản hiện tại rồi khôi phục **cả bộ** dữ liệu sao lưu. Không trộn DB với media hoặc hồ sơ khác; Windows hoặc trình duyệt có thể yêu cầu đăng nhập lại.
+4. Nếu nhập JSON báo lỗi, giữ nguyên JSON và bản sao lưu. Ứng dụng không tự dùng `.bak` thay tệp gốc và không dùng JSON làm nguồn ghi sau khi chuyển sang SQLite. Không xóa DB để ép nhập lại.
+
+Xem [schema và migration](docs/storage.md#sqlite-và-migration) để kiểm tra bản sao DB ở chế độ chỉ đọc.
+
+## Đóng gói Windows x64
+
+```powershell
 npm run dist:win
 ```
 
-Produces a Windows x64 NSIS installer in `dist/`. Playwright uses the installed Chrome/Edge.
+Script build renderer rồi chạy electron-builder 24.13.3 với NSIS x64. Đầu ra ở `dist/windows-x64-branded/`: bộ cài `Facebook-Tools-Setup-1.0.0-x64.exe` và bản `win-unpacked/`. Tên hiển thị là **Facebook Tools**. Logo [SVG](renderer/assets/facebook-tools.svg) dùng chung với sidebar; [ICO](renderer/assets/facebook-tools.ico) có 16, 32, 48 và 256 px. Sau khi sửa SVG, có thể tạo lại PNG/ICO bằng `node scripts/build-brand-icon.js` với Chrome đã cài.
 
-## How it works
+**Icon và metadata không cần chứng thư ký mã.** Giữ bước chỉnh tài nguyên EXE; không đặt `signAndEditExecutable=false` cho bản phát hành. Trên máy build đã gặp lỗi tạo symbolic link khi giải nén phần `darwin` của `winCodeSign-2.6.0`. Cách đã dùng là giải nén archive chính thức do electron-builder tải vào cache riêng bằng 7-Zip với `-xr!darwin`, giữ cấu trúc `winCodeSign/winCodeSign-2.6.0` trong cache rồi đặt `ELECTRON_BUILDER_CACHE` trỏ tới cache đó. Bản thử không dùng chứng thư; không thay đổi cấu hình bảo mật Windows.
 
-- `electron/main.js` — Electron main process; owns the Playwright browser, handles
-  file picking and the SQLite workspace under the app's userData.
-- `electron/poster.js` — launches the user's installed Chrome/Edge via Playwright's
-  `channel` option (FB login persists in a profile dir), then fills each group's
-  composer with caption + photos. In publish mode it verifies the composer and
-  hands off to `electron/publish.js` to click Post and record the click result.
-- `renderer/` — the form (caption, photo picker, group list with checkboxes,
-  progress log).
+### Bản bàn giao được đối chiếu
 
-## Notes
+Tệp bộ cài đúng tên trong thư mục đầu ra có **118.202.464 byte**, SHA-256 `555276B580C6C4EBEC639BC90E78F6DA16A1F32BB5004A4B894E6452C44359B9`. Bộ cài và EXE ứng dụng của bản bàn giao chưa ký mã. Hash chỉ nhận diện tệp này, không phải giá trị kỳ vọng cho mọi lần build. Báo cáo bàn giao trước đó ghi **90/90** kiểm thử đạt, không bỏ qua; đó là số liệu lịch sử.
 
-- Facebook changes its page layout often. If auto-fill misses on a group, the log
-  shows `⚠` and leaves the tab open — just fill that one manually.
-- Tabs open one at a time on purpose; opening many at once trips Facebook's bot checks.
-- The current caption, groups, categories, templates, selection and image order survive restart.
-
-## SQLite trên Windows
-
-Dùng npm với Node có `node:sqlite` (đã kiểm thử Node 26.13.0); Electron 45.8.2 mang Node 24.24.0 riêng. Không cài driver native. Chạy `npm ci`, `npm run build:renderer`; để mở bình thường dùng `npm start`. **Lần mở bình thường đầu tiên sẽ nhập cấu hình hiện có**. Để nghiệm thu không dùng dữ liệu cá nhân, dùng các bài test dưới đây, không mở ứng dụng bằng profile chính.
+## Kiểm thử
 
 ```powershell
 npm run build:renderer
-$env:FB_BROWSER_TEST='1'
 $env:FT_SMOKE='1'
+$env:FB_BROWSER_TEST='1'
+$env:FT_PACKAGED_EXE=(Resolve-Path 'dist/windows-x64-branded/win-unpacked/Multi-Post.exe').Path
 npm test
-npm run dist:win
-$env:FT_PACKAGED_EXE=(Resolve-Path 'dist/win-unpacked/Multi-Post.exe').Path
-node --test tests/electron-smoke.test.js
+git diff --check
 ```
 
-Trên máy build thiếu quyền tạo symbolic link khi giải nén winCodeSign, riêng **bản thử không ký** có thể dùng `npx --no-install electron-builder --win nsis --x64 -c.win.signAndEditExecutable=false`. Điều này bỏ cả bước chỉnh metadata/icon EXE; không phải cấu hình phát hành.
+Đặt `FT_PACKAGED_EXE` khi đã có bản đóng gói; nếu không, bỏ biến và phép kiểm riêng cho bản đóng gói sẽ bỏ qua. Hai biến còn lại bật kiểm thử Electron và trình duyệt mô phỏng. Test dùng dữ liệu tạm; không mở Facebook thật hay dùng hồ sơ cá nhân.
 
-DB là `facebook-tools.db` trong `app.getPath('userData')` (mặc định Windows: `%APPDATA%\Multi-Post`). DB không nằm trong thư mục cài. Ảnh trong `media/`; phiên trình duyệt vẫn ở `chrome-profile/`. Sao lưu dữ liệu khi đã đóng ứng dụng; giữ cả media và các file SQLite phụ nếu có. Không ghi đè DB đang mở.
+## Xử lý lỗi và giới hạn
 
-Lần nhập đầu sao lưu nguyên byte JSON vào `pre-sqlite-*/`. Sau chuyển đổi, JSON và .bak chỉ là bản cũ; sửa chúng không thay đổi ứng dụng. Nếu nhập thất bại, giữ nguyên DB, JSON, backup; sửa nguyên nhân được báo rồi mở lại. Nếu chỉ còn .bak, người dùng phải quyết định bản nào cần phục hồi trước. Không xóa DB để “chạy lại migration”.
+| Hiện tượng | Cách xử lý |
+|---|---|
+| Không mở được Facebook hoặc báo hết phiên | Kiểm tra Chrome/Edge đã cài; mở lại bằng nút trong ứng dụng rồi tự đăng nhập hoặc xác minh. Không vượt checkpoint. |
+| Không nhận diện được vùng nhóm | Chọn đúng tab danh sách đã tham gia và xem chẩn đoán vùng đọc. Không coi nhóm thiếu trong một lần đọc là đã rời nhóm. |
+| Lịch bị lỡ | Mở chi tiết lịch để xem xét xử lý hoặc bỏ qua; không chờ ứng dụng tự chạy bù. |
+| Đích chưa rõ kết quả | Kiểm tra trong đúng nhóm trước khi xác nhận hay thử lại. Không coi đó là lỗi từ chối chắc chắn của Facebook. |
+| Không xóa được bản ghi | Xem lý do của từng mục. Xử lý liên kết hoặc lịch đang chờ, hoặc dùng Lưu trữ nếu chỉ muốn ẩn. |
+| SQLite bận, lỗi khi khởi động | Đóng các ứng dụng đang mở DB, giữ nguyên dữ liệu cùng bản sao lưu và kiểm tra thông báo trước khi mở lại. |
 
-**Kiểm tra chỉ đọc:** mở bản sao DB bằng SQLite hỗ trợ STRICT, ở chế độ read-only (ví dụ `sqlite3 -readonly facebook-tools.db` nếu đã có CLI); chạy `PRAGMA integrity_check;`, `PRAGMA foreign_key_check;`, `SELECT version,name,source_kind FROM schema_migrations ORDER BY version;`. Kết quả mong đợi: `ok`, không có dòng lỗi FK, hai dấu schema/nguồn riêng biệt. Xem [schema và ERD](docs/storage.md) và [DDL đầy đủ](electron/storage/schema.sql).
-
-**Giai đoạn 4:** sau khi nâng cấp thành công sẽ có thêm dấu phiên bản 3 (`post_groups`). Trang **Bài viết** mở danh sách bản nháp; **Tổng quan** mở lại bài đang soạn gần nhất. Nhóm mặc định chỉ được sao chép lúc tạo bài mới. Xem các quy tắc nâng cấp và lưu trữ trong [tài liệu kho dữ liệu](docs/storage.md).
-
-
-**Lên lịch đăng:** mở một bài đã lưu, chọn **Lên lịch đăng** rồi chọn **Chỉ chuẩn bị** hoặc **Đăng lên Facebook**. Lịch cũ giữ chế độ chỉ chuẩn bị. Lịch bị lỡ sau khi tắt hoặc ngủ máy cần được xử lý thủ công. Khi kết quả gửi không rõ, kiểm tra Facebook trước khi chọn thử lại. Xem [quy tắc gửi và phục hồi](docs/storage.md#chế-độ-đăng-lên-facebook).
-
-
-**Giai đoạn 6.5:** vào **Nhóm Facebook → Nhập nhóm Facebook** để chọn JSON/CSV/TXT hoặc dán URL. Kiểm tra báo cáo xem trước trước khi xác nhận. Xem [định dạng và giới hạn nhập nhóm](docs/storage.md#giai-đoạn-65-nhập-danh-bạ-nhóm).
+Giao diện Facebook có thể đổi, quyền nhóm và xét duyệt do Facebook quản lý. Ứng dụng không bảo đảm đọc đủ danh sách nhóm, không xác minh xuất bản sau click và chưa có chức năng xóa lịch sử lượt.

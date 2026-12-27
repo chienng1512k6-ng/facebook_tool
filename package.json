@@ -14,7 +14,7 @@
     "dist:mac": "npm run build:renderer && electron-builder -m",
     "dist:mac-arm64": "npm run build:renderer && electron-builder -m --arm64",
     "dist:mac-x64": "npm run build:renderer && electron-builder -m --x64",
-    "dist:win": "npm run build:renderer && electron-builder -w"
+    "dist:win": "npm run build:renderer && electron-builder --win nsis --x64 --config.directories.output=dist/windows-x64-branded"
   },
   "dependencies": {
     "playwright": "^1.60.0"
@@ -26,8 +26,9 @@
   },
   "build": {
     "appId": "com.multipost.app",
-    "productName": "Multi-Post",
+    "productName": "Facebook Tools",
     "files": [
+      "icon.svg.png",
       "electron/**/*",
       "renderer/**/*",
       "!renderer/**/*.jsx"
@@ -45,7 +46,8 @@
       "category": "public.app-category.social-networking"
     },
     "win": {
-      "icon": "icon.svg.png",
+      "executableName": "Multi-Post",
+      "icon": "renderer/assets/facebook-tools.ico",
       "target": [
         {
           "target": "nsis",
@@ -56,6 +58,10 @@
       ]
     },
     "nsis": {
+      "artifactName": "Facebook-Tools-Setup-${version}-${arch}.${ext}",
+      "shortcutName": "Facebook Tools",
+      "installerIcon": "renderer/assets/facebook-tools.ico",
+      "uninstallerIcon": "renderer/assets/facebook-tools.ico",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
     }

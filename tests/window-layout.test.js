@@ -20,8 +20,10 @@ test("Native Windows maximize, restore, minimize and close preserve a fixed norm
 }, async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "ft-window-"));
   const scale = process.env.FT_TEST_WINDOW_SCALE;
+  const executablePath = process.env.FT_PACKAGED_EXE;
   const app = await _electron.launch({
-    args: [".", "--user-data-dir=" + dir, ...(scale ? ["--force-device-scale-factor=" + scale] : [])],
+    executablePath,
+    args: [...(executablePath ? [] : ["."]), "--user-data-dir=" + dir, ...(scale ? ["--force-device-scale-factor=" + scale] : [])],
   });
   t.after(async () => {
     await app.close().catch(() => {});
