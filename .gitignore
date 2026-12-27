@@ -51,4 +51,9 @@ settings.json.bak
 edge-profile/
 
 # Local acceptance-test captures (not shipped)
-docs/phase66-preview/
+/docs/ui-preview/
+/docs/phase4-preview/
+/docs/phase5-preview/
+/docs/phase6-preview/
+/docs/phase65-preview/
+/docs/phase66-preview/
