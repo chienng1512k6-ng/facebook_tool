@@ -1,13 +1,15 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 
+const reservedGroupPaths = /^(feed|discover|joins|create|notifications|groups_you_manage|your_groups|search|categories|admin|membership)$/i;
+
 function groupUrl(value) {
   let url;
   try { url = new URL(value); } catch {}
   const match = url?.pathname.match(/^\/groups\/([a-z0-9._-]+)\/?$/i);
   if (!match || url.protocol !== 'https:' || url.port || url.username || url.password ||
       !['facebook.com', 'www.facebook.com', 'm.facebook.com'].includes(url.hostname) ||
-      /^(feed|discover|joins|create|notifications|groups_you_manage|your_groups|search|categories|admin|membership)$/i.test(match[1])) {
+      reservedGroupPaths.test(match[1])) {
     throw new Error('URL phải là liên kết HTTPS đến một nhóm Facebook cụ thể.');
   }
   return 'https://www.facebook.com/groups/' + match[1].toLowerCase();
@@ -34,5 +36,5 @@ async function validateImage(file) {
     if (!valid[ext]) throw bad();
   } catch { throw bad(); } finally { await handle?.close(); }
 }
-module.exports = { groupUrl, validateImage };
+module.exports = { groupUrl, reservedGroupPaths, validateImage };
 

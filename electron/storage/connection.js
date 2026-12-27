@@ -53,6 +53,58 @@ function migratePostGroups(db) {
   db.prepare("INSERT INTO schema_migrations(version,name,applied_at,source_kind) VALUES(3,'post_groups',?,'schema')").run(Date.now());
 }
 
+function migrateChromeGroups(db){
+  db.exec(fs.readFileSync(path.join(__dirname,'chrome-groups.sql'),'utf8'));
+  db.prepare("INSERT INTO schema_migrations(version,name,applied_at,source_kind) VALUES(4,'chrome_joined_groups',?,'schema')").run(Date.now());
+}
+
+function migratePublish(db) {
+  db.exec(fs.readFileSync(path.join(__dirname,'publish.sql'),'utf8'));
+  db.prepare("INSERT INTO schema_migrations(version,name,applied_at,source_kind) VALUES(5,'publish',?,'schema')").run(Date.now());
+}
+
+function createExecutionSteps(db) {
+  db.exec(`CREATE TABLE execution_steps (
+    id INTEGER PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    attempt INTEGER NOT NULL,
+    step TEXT NOT NULL,
+    result TEXT NOT NULL CHECK(result IN ('waiting','ok','failed','skipped')),
+    reason TEXT,
+    structure TEXT CHECK(structure IS NULL OR json_valid(structure)),
+    occurred_at INTEGER NOT NULL,
+    FOREIGN KEY(run_id,target_id) REFERENCES run_targets(run_id,id) ON DELETE RESTRICT
+  ) STRICT;
+  CREATE INDEX execution_steps_run ON execution_steps(run_id,id);`);
+}
+
+function migrateExecutionSteps(db) {
+  createExecutionSteps(db);
+  db.prepare("INSERT INTO schema_migrations(version,name,applied_at,source_kind) VALUES(6,'execution_steps',?,'schema')").run(Date.now());
+}
+
+function rebuildExecutionTables(db, file, oldVersion) {
+  db.exec(fs.readFileSync(path.join(__dirname,file),'utf8'));
+  createExecutionSteps(db);
+  db.exec(`INSERT INTO run_targets SELECT * FROM run_targets_v${oldVersion};
+    INSERT INTO activity_logs SELECT * FROM activity_logs_v${oldVersion};
+    INSERT INTO execution_steps SELECT * FROM execution_steps_v${oldVersion};
+    DROP TABLE execution_steps_v${oldVersion};
+    DROP TABLE activity_logs_v${oldVersion};
+    DROP TABLE run_targets_v${oldVersion};`);
+}
+
+function migrateReconcile(db) {
+  rebuildExecutionTables(db,'reconcile.sql',6);
+  db.prepare("INSERT INTO schema_migrations(version,name,applied_at,source_kind) VALUES(7,'reconcile',?,'schema')").run(Date.now());
+}
+
+function migrateSubmitClicked(db) {
+  rebuildExecutionTables(db,'submit-clicked.sql',7);
+  db.prepare("INSERT INTO schema_migrations(version,name,applied_at,source_kind) VALUES(8,'submit_clicked',?,'schema')").run(Date.now());
+}
+
 function openWorkspace(dir) {
   const file = path.join(dir,'facebook-tools.db');
   const db = new DatabaseSync(file);
@@ -64,11 +116,16 @@ function openWorkspace(dir) {
       if (tables.length) {
         if (!tables.some(t => t.name==='schema_migrations')) throw new Error('Database không nhận diện được.');
         const markers = db.prepare('SELECT version,source_kind FROM schema_migrations ORDER BY version').all();
-        if (![2,3].includes(markers.length) || markers[0].version!==1 || markers[0].source_kind!=='schema' ||
+        if (markers.length<2 || markers.length>8 || markers[0].version!==1 || markers[0].source_kind!=='schema' ||
             markers[1].version!==2 || !['fresh_install','legacy_json'].includes(markers[1].source_kind) ||
-            (markers.length===3 && (markers[2].version!==3 || markers[2].source_kind!=='schema')))
+            markers.slice(2).some((marker,i)=>marker.version!==i+3 || marker.source_kind!=='schema'))
           throw new Error('Phiên bản schema hoặc dấu chuyển dữ liệu chưa được hỗ trợ.');
         if (markers.length===2) migratePostGroups(db);
+        if(markers.length<4)migrateChromeGroups(db);
+        if(markers.length<5)migratePublish(db);
+        if(markers.length<6)migrateExecutionSteps(db);
+        if(markers.length<7)migrateReconcile(db);
+        if(markers.length<8)migrateSubmitClicked(db);
         verify(db);
         return;
       }
@@ -82,6 +139,11 @@ function openWorkspace(dir) {
       repo.write(db,source.data);
       if (!isDeepStrictEqual(source.data,repo.read(db))) throw new Error('Đối soát dữ liệu nhập không đạt.');
       migratePostGroups(db);
+      migrateChromeGroups(db);
+      migratePublish(db);
+      migrateExecutionSteps(db);
+      migrateReconcile(db);
+      migrateSubmitClicked(db);
       verify(db);
       mark.run(2,'initial_workspace',now,source.kind,source.digest);
     });

@@ -36,7 +36,7 @@ export function errorText(error, fallback) {
   return /[À-ỹ]/.test(msg) ? msg : fallback;
 }
 
-export function localTimestamp(ms, timezone) {
+export function localTimestamp(ms, timezone, withSeconds = false) {
   const date = new Date(ms),
     options = { timeZone: timezone };
   return (
@@ -51,6 +51,7 @@ export function localTimestamp(ms, timezone) {
       ...options,
       hour: "2-digit",
       minute: "2-digit",
+      second: withSeconds ? "2-digit" : undefined,
       hourCycle: "h23",
     })
   );

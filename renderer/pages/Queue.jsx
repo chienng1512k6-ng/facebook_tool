@@ -13,13 +13,18 @@ const labels = {
   queued: "Chờ xử lý",
   running: "Đang xử lý",
   paused: "Tạm dừng",
-  completed: "Hoàn tất chuẩn bị",
+  completed: "Hoàn tất lượt",
   partial_failed: "Kết quả hỗn hợp",
   failed: "Thất bại",
   cancelled: "Đã hủy",
   interrupted: "Gián đoạn",
   prepared: "Đã chuẩn bị",
-  confirmed_posted: "Người dùng xác nhận đã đăng",
+  confirmed_posted: "Đã đăng — người dùng xác nhận",
+  sending: "Đang gửi",
+  published: "Đã đăng",
+  submit_clicked: "Đã bấm Đăng thành công",
+  pending_review: "Chờ quản trị viên duyệt",
+  unknown: "Chưa rõ kết quả",
 };
 const errors = {
   invalid_group: "Nhóm bị lưu trữ hoặc địa chỉ nhóm đã đổi.",
@@ -28,7 +33,46 @@ const errors = {
   session_unavailable:
     "Phiên Facebook không khả dụng. Kiểm tra đăng nhập hoặc xác minh.",
   user_request: "Theo yêu cầu người dùng.",
+  upload_unverified: "Không xác minh được ảnh đã tải lên đủ và nút Đăng đã sẵn sàng.",
+  submit_rejected: "Facebook báo không thể đăng bài.",
+  submit_unknown: "Không xác minh được kết quả sau khi bắt đầu gửi. Hãy kiểm tra Facebook trước khi thử lại.",
+  posting_restricted: "Facebook báo hạn chế đăng. Lượt đã dừng; hãy kiểm tra trên Facebook.",
+  destination_mismatch: "Tab không còn ở đúng nhóm đích.",
+  navigation_failed: "Không mở được tab hoặc trang nhóm.",
+  composer_unverified: "Không nhận diện được đúng một hộp thoại soạn bài đang hiển thị.",
+  composer_changed: "Hộp thoại hoặc nút đã thay đổi trước khi gọi click.",
+  editor_unverified: "Không nhận diện được đúng ô nhập nội dung.",
+  text_mismatch: "Nội dung hiển thị không khớp bản chụp.",
+  attachment_failed: "Không đính kèm được ảnh vào hộp thoại.",
+  attachment_count: "Chưa xác minh được số ảnh đính kèm khớp bản chụp; chưa bấm Đăng.",
+  upload_error: "Giao diện báo lỗi tải ảnh; chưa bấm Đăng.",
+  upload_busy: "Hộp thoại vẫn báo đang tải ảnh.",
+  upload_signal_missing: "Có ảnh đính kèm nhưng không thấy tín hiệu tải xong; chưa bấm Đăng.",
+  button_missing: "Không tìm thấy nút Đăng trong hộp thoại.",
+  button_ambiguous: "Có nhiều nút Đăng phù hợp trong hộp thoại.",
+  button_hidden: "Nút Đăng không hiển thị.",
+  button_disabled: "Nút Đăng vẫn bị vô hiệu hóa.",
+  button_not_actionable: "Chưa thể thao tác với nút Đăng; nút có thể bị che hoặc đang thay đổi.",
+  click_timeout: "Hết thời gian khi gọi click; không bấm lại.",
+  click_failed: "Click báo lỗi; không bấm lại.",
+  mode_mismatch: "Chế độ Worker và adapter không khớp.",
+  hold: "Lượt đang tạm dừng.",
+  cancel: "Đã nhận yêu cầu hủy trước khi gửi.",
+  stop: "Tác vụ đã dừng trước khi gửi.",
+  invalid: "Nhóm không còn hợp lệ trước khi gửi.",
 };
+const steps = {
+  session: "Kiểm tra phiên Facebook", browser_lease: "Chờ quyền sử dụng trình duyệt",
+  worker_mode: "Chế độ Worker đọc từ SQLite",
+  adapter_mode: "Nhánh adapter", open_tab: "Mở tab", verify_group: "Xác minh nhóm đích",
+  find_dialog: "Tìm hộp thoại", fill_text: "Điền và kiểm tra nội dung",
+  attach_images: "Chuyển tệp vào ô chọn ảnh (chưa xác minh tải lên)",
+  upload_policy: "Không xác minh số lượng ảnh trước khi đăng", wait_upload: "Chờ nếu giao diện báo đang tải ảnh",
+  find_button: "Tìm nút Đăng", wait_button: "Chờ nút Đăng khả dụng",
+  preflight: "Đối chiếu lần cuối", reserve_submit: "Ghi trạng thái trước submit",
+  click: "Gọi click", verify_result: "Xác minh kết quả", worker_result: "Kết quả Worker",
+};
+const stepResults = { waiting: "Đang chờ", ok: "Đạt", failed: "Không đạt", skipped: "Bỏ qua" };
 const events = {
   created: "Đưa vào hàng đợi",
   started: "Bắt đầu hoặc tiếp tục",
@@ -39,33 +83,52 @@ const events = {
   failed: labels.failed,
   cancelled: labels.cancelled,
   interrupted: labels.interrupted,
+  sending: labels.sending,
+  published: labels.published,
+  submit_clicked: labels.submit_clicked,
+  pending_review: labels.pending_review,
+  unknown: labels.unknown,
 };
 const tone = (s) =>
   s === "failed"
     ? "red"
-    : ["prepared", "confirmed_posted", "completed"].includes(s)
+    : ["partial_failed", "pending_review", "unknown", "interrupted"].includes(s)
+      ? "amber"
+    : ["confirmed_posted", "published"].includes(s)
       ? "green"
       : "";
 const count = (rows, ...statuses) =>
   rows.filter((t) => statuses.includes(t.status)).length;
 
 function Summary({ targets }) {
-  const good = count(targets, "prepared", "confirmed_posted"),
+  const prepared = count(targets, "prepared"),
+    confirmed = count(targets, "confirmed_posted"),
     failed = count(targets, "failed");
   const cancelled = count(targets, "cancelled"),
-    interrupted = count(targets, "interrupted");
+    interrupted = count(targets, "interrupted"),
+    published = count(targets, "published"),
+    clicked = count(targets, "submit_clicked"),
+    review = count(targets, "pending_review"),
+    unknown = count(targets, "unknown");
+  const processed = prepared + confirmed + failed + cancelled + interrupted + published + clicked + review + unknown;
   return (
-    <>
-      <progress
-        aria-label="Tiến độ nhóm"
+    <div className="run-summary">
+      <strong>Đã xử lý {processed.toLocaleString("vi-VN")}/{targets.length.toLocaleString("vi-VN")} nhóm</strong>
+      {processed < targets.length && <progress
+        aria-label="Số nhóm đã xử lý, không phải kết quả đăng"
         max={Math.max(1, targets.length)}
-        value={good + failed + cancelled + interrupted}
-      />
+        value={processed}
+      />}
       <p>
-        {targets.length} nhóm · {good} đã chuẩn bị · {failed} lỗi · {cancelled}{" "}
+        {targets.length} nhóm · {prepared} đã chuẩn bị · {failed} lỗi · {cancelled}{" "}
         đã hủy · {interrupted} gián đoạn
       </p>
-    </>
+      {confirmed > 0 && <p>{confirmed} đã đăng — người dùng xác nhận</p>}
+      {clicked > 0 && <p>{clicked} đã bấm Đăng thành công · Không xác minh xuất bản</p>}
+      {(published > 0 || review > 0 || unknown > 0 || count(targets, "sending") > 0) && (
+        <p>{published} đã đăng · {review} chờ duyệt · {unknown} chưa rõ · {count(targets, "sending")} đang gửi</p>
+      )}
+    </div>
   );
 }
 
@@ -75,15 +138,20 @@ function RunDetail({ run, action, open, zone }) {
   const [pending, setPending] = React.useState(false);
   const hasQueued = run.targets.some((t) => t.status === "queued");
   const retryable = run.targets.filter((t) =>
-    ["failed", "interrupted"].includes(t.status),
+    ["failed", "interrupted", "unknown"].includes(t.status),
   );
   const selection = retryable.filter((t) => selected.includes(t.id));
+  const targetSteps = new Map();
+  for (const row of run.steps ?? []) {
+    if (!targetSteps.has(row.target_id)) targetSteps.set(row.target_id, []);
+    targetSteps.get(row.target_id).push(row);
+  }
   const last = run.events.findLast(
     (e) => e.target_id === null && ["paused", "started"].includes(e.event_code),
   );
   function retry(targets) {
     const ids = targets.map((t) => t.id);
-    if (targets.some((t) => t.status === "interrupted"))
+    if (targets.some((t) => ["interrupted","unknown"].includes(t.status)))
       setConfirm({ kind: "retry", ids });
     else action("retryTargets", run.id, ids, false);
   }
@@ -105,9 +173,9 @@ function RunDetail({ run, action, open, zone }) {
       action={<Badge tone={tone(run.status)}>{labels[run.status]}</Badge>}
     >
       <Summary targets={run.targets} />
-      {run.status === "paused" &&
-        last?.reason_code === "session_unavailable" && (
-          <p role="status">{errors.session_unavailable}</p>
+      <p>{run.mode === "publish" ? "Chế độ: Đăng lên Facebook" : "Chế độ: Chỉ chuẩn bị"}</p>
+      {run.status === "paused" && errors[last?.reason_code] && (
+          <p role="status">{errors[last.reason_code]}</p>
         )}
       <div className="actions">
         {["queued", "running"].includes(run.status) && (
@@ -118,7 +186,7 @@ function RunDetail({ run, action, open, zone }) {
             Tiếp tục nhóm chờ
           </Button>
         )}
-        {hasQueued && (
+        {(hasQueued || (run.mode === "publish" && run.targets.some((t) => t.status === "running"))) && (
           <Button onClick={() => action("cancelPending", run.id)}>
             Hủy nhóm chưa chạy
           </Button>
@@ -135,7 +203,11 @@ function RunDetail({ run, action, open, zone }) {
           <img key={i} src={image.preview} alt={image.name} />
         ))}
       </div>
-      {run.targets.map((t) => (
+      {run.targets.map((t) => {
+        const traces = targetSteps.get(t.id) ?? [];
+        const current = traces.at(-1);
+        const clickStarted = traces.some((row) => row.attempt === t.attempt_count && row.step === "click");
+        return (
         <div key={t.id} className="listrow">
           {retryable.includes(t) && (
             <input
@@ -161,12 +233,28 @@ function RunDetail({ run, action, open, zone }) {
               <small>Xác nhận: {localTimestamp(t.confirmed_at, zone)}</small>
             )}
             {t.error_code && (
-              <p>{errors[t.error_code] || "Không thể chuẩn bị bài."}</p>
+              <p>{errors[t.error_code] || "Không thể xử lý bài."}</p>
             )}
+            {current?.result === "waiting" && ["queued","running","sending"].includes(t.status) &&
+              <small role="status">Đang chờ: {steps[current.step]}</small>}
+            {run.mode === "publish" && traces.length > 0 && (
+              <details>
+                <summary>Chẩn đoán gửi · {clickStarted ? "Đã bắt đầu gọi click" : "Chưa ghi nhận gọi click"}</summary>
+                <small>Lượt: {run.id} · Đích: {t.id}</small>
+                {traces.map((row) => (
+                  <div key={row.id}>
+                    <small>{localTimestamp(row.occurred_at, zone, true)} · Lần {row.attempt} · {steps[row.step] || row.step}
+                      {" — "}{stepResults[row.result]}{row.reason ? `: ${errors[row.reason] || row.reason}` : ""}</small>
+                    {row.structure && <small>{JSON.stringify(row.structure)}</small>}
+                  </div>
+                ))}
+              </details>
+            )}
+            {t.post_url && <small>Liên kết bài viết: {t.post_url}</small>}
           </div>
           <span className="push" />
           <div className="actions">
-            <Badge tone={tone(t.status)}>{labels[t.status]}</Badge>
+            <Badge tone={tone(t.status)}>{t.status === "running" ? "Đang chuẩn bị" : labels[t.status]}</Badge>
             <Button
               icon="ext"
               aria-label={"Mở " + t.name_snapshot}
@@ -175,14 +263,14 @@ function RunDetail({ run, action, open, zone }) {
             {retryable.includes(t) && (
               <Button onClick={() => retry([t])}>Thử lại</Button>
             )}
-            {t.status === "prepared" && (
+            {["prepared","unknown"].includes(t.status) && (
               <Button onClick={() => setConfirm({ kind: "post", id: t.id })}>
                 Xác nhận tôi đã đăng
               </Button>
             )}
           </div>
         </div>
-      ))}
+      );})}
       <p>
         Việc xác nhận do người dùng thực hiện, không xác nhận Facebook đã duyệt
         hoặc xuất bản bài.
@@ -210,7 +298,7 @@ function RunDetail({ run, action, open, zone }) {
           title={
             confirm.kind === "retry"
               ? "Kiểm tra tab Facebook trước khi thử lại"
-              : "Bạn đã nhấn Đăng trên Facebook?"
+              : "Bạn đã thấy bài được đăng trên Facebook?"
           }
           close={() => setConfirm(null)}
         >
@@ -316,7 +404,7 @@ export function QueuePage({ page, runId, setRunId, data, notify, open }) {
       const result = await window.api[method](...args);
       if (result?.inFlight)
         notify(
-          Error("Đã hủy nhóm chờ. Nhóm đang chạy vẫn được phép hoàn tất."),
+          Error("Đã hủy nhóm chờ. Nếu đã bắt đầu gửi, ứng dụng tiếp tục ghi nhận kết quả."),
         );
       update();
       return true;
@@ -332,7 +420,7 @@ export function QueuePage({ page, runId, setRunId, data, notify, open }) {
         detail={
           history
             ? "Tra cứu bản chụp và kết quả từng lượt."
-            : "Theo dõi lượt chuẩn bị được lưu trên máy."
+            : "Theo dõi các lượt chuẩn bị hoặc đăng được lưu trên máy."
         }
       />
       {error && (
@@ -365,7 +453,7 @@ export function QueuePage({ page, runId, setRunId, data, notify, open }) {
             >
               <option value="">Tất cả trạng thái</option>
               {Object.entries(labels)
-                .filter(([s]) => !["prepared", "confirmed_posted"].includes(s))
+                .filter(([s]) => !["prepared", "confirmed_posted", "sending", "published", "submit_clicked", "pending_review", "unknown"].includes(s))
                 .map(([s, label]) => (
                   <option key={s} value={s}>
                     {label}
@@ -402,6 +490,7 @@ export function QueuePage({ page, runId, setRunId, data, notify, open }) {
               <div style={{ flex: 1, minWidth: 0 }}>
                 <strong>{row.title_snapshot || "Bài chưa đặt tên"}</strong>
                 <small>{localTimestamp(row.created_at, data.timezone)}</small>
+                <small>{row.mode === "publish" ? "Đăng lên Facebook" : "Chỉ chuẩn bị"}</small>
                 <Summary targets={row.targets} />
               </div>
               <Badge tone={tone(row.status)}>{labels[row.status]}</Badge>

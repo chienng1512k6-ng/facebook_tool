@@ -39,6 +39,84 @@ const editor = (page) =>
   page.getByRole("button", { name: "Mở bài chưa đặt tên" }).click();
 const empty = { caption: "", groups: [], folders: [], templates: [] };
 const opts = { skip: !process.env.FT_SMOKE };
+test("Bulk picker saves 3000 filtered groups, keeps scope across pages, and restores only selected archived groups", opts, async (t) => {
+  const { page, nav } = await desktop(t, {
+    ...empty,
+    folders: [{ id: "bulk", name: "Nhóm thử", color: "#2563eb" }],
+    groups: Array.from({ length: 3061 }, (_, i) => ({
+      id: "bulk-" + i, label: "Mục " + i, folder: i < 3000 ? "bulk" : "",
+      enabled: i === 3000, url: "https://facebook.com/groups/bulk-" + i,
+    })),
+  });
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  await nav("Nhóm Facebook");
+  await page.getByText(/3\.061 kết quả/).waitFor();
+  const original = await page.evaluate(async () => {
+    const api = window.api;
+    const draft = (await api.listPosts())[0].id;
+    await api.savePost(await api.createPost(), { title: "Bản mới chọn nhóm" });
+    await api.batchGroups({ kind: "archive", ids: Array.from({ length: 60 }, (_, i) => "bulk-" + (3001 + i)) });
+    return draft;
+  });
+  await page.reload();
+  await nav("Bài viết");
+  await button("Mở Bản mới chọn nhóm").click();
+  await button("Chọn nhóm").click();
+  const picker = page.getByRole("dialog");
+  await picker.getByLabel("Lọc theo danh mục").selectOption("bulk");
+  await picker.getByText(/1 nhóm đã chọn ngoài bộ lọc/).waitFor();
+  await picker.getByLabel("Mục 0", { exact: false }).check();
+  const allPage = picker.getByRole("checkbox", { name: "Chọn tất cả trên trang" });
+  assert.equal(await allPage.evaluate((el) => el.indeterminate), true);
+  await allPage.click();
+  await button("Đã chọn (51)").waitFor();
+  await picker.getByRole("button", { name: "Trang sau" }).click();
+  await picker.getByText(/Trang 2\//).waitFor();
+  await button("Đã chọn (51)").waitFor();
+  await picker.getByRole("button", { name: /Chọn toàn bộ kết quả đang lọc.*3[.\s]?000/ }).click();
+  await button("Đã chọn (3001)").waitFor();
+  await picker.getByLabel("Lọc theo danh mục").selectOption("");
+  await picker.getByText(/3000 nhóm đã chọn ngoài bộ lọc/).waitFor();
+  await picker.getByLabel("Lọc theo danh mục").selectOption("bulk");
+  await button("Bỏ chọn tất cả (mọi trang)").click();
+  await button("Đã chọn (0)").waitFor();
+  await picker.getByRole("button", { name: /Chọn toàn bộ kết quả đang lọc.*3[.\s]?000/ }).click();
+  await button("Xác nhận lựa chọn (3000)").click();
+  await page.waitForFunction(async () => {
+    const api = window.api;
+    return (await api.getPost((await api.listPosts()).find((p) => p.is_current).id)).groups.length === 3000;
+  });
+  const current = await page.evaluate(async () => (await window.api.listPosts()).find((p) => p.is_current).id);
+  assert.notEqual(current, original);
+  await nav("Nhóm Facebook");
+  await page.evaluate(() => window.api.batchGroups({ kind: "archive", ids: ["bulk-0"] }));
+  await nav("Bài viết");
+  await button("Mở Bản mới chọn nhóm").click();
+  await page.getByText(/Mục 0 đã lưu trữ và sẽ được bỏ qua/).waitFor();
+  await nav("Nhóm Facebook");
+  await button("Thao tác danh bạ").click();
+  await button("Nhóm đã lưu trữ").click();
+  await page.getByRole("checkbox", { name: "Đánh dấu Mục 0", exact: true }).check();
+  await button("Trang sau").click();
+  await page.getByText(/Trang 2\//).waitFor();
+  await page.getByRole("checkbox", { name: "Chọn tất cả trên trang" }).click();
+  await button("Khôi phục nhóm đã chọn (12)").click();
+  await page.getByText("Đã khôi phục 12/12 nhóm.", { exact: true }).waitFor();
+  await page.getByText(/49 kết quả/).waitFor();
+  const state = await page.evaluate(async ({ original, current }) => {
+    const api = window.api;
+    return { original: (await api.getPost(original)).groups.map((g) => g.id),
+      selectedIds: (await api.groupPage({ query: "bulk-" })).rows.filter((g) => g.enabled).map((g) => g.id),
+      restored: (await api.getPost(current)).groups.find((g) => g.id === "bulk-0"),
+      defaultGroup: (await api.groupPage({ query: "/bulk-3000" })).rows[0],
+    };
+  }, { original, current });
+  assert.deepEqual(state.original, ["bulk-3000"]);
+  assert.deepEqual(state.selectedIds, []);
+  assert.equal(state.restored.archived_at, null);
+  assert.equal(state.defaultGroup.enabled, true);
+});
+
 test(
   "Eight pages, responsive layout, workspace edits and keyboard navigation",
   opts,
@@ -86,6 +164,7 @@ test(
       "Cài đặt",
     ];
     for (const [width, height] of [
+      [800, 560],
       [1024, 768],
       [1366, 768],
       [1920, 1080],
@@ -146,7 +225,7 @@ test(
     await page.getByText("Cần xác minh", { exact: true }).first().waitFor();
     assert.equal(
       await page
-        .getByRole("button", { name: "Chuẩn bị bài viết" })
+        .getByRole("button", { name: "Chỉ chuẩn bị" })
         .isDisabled(),
       true,
     );
@@ -224,6 +303,7 @@ test(
     const { app, page, nav } = await desktop(t, empty);
     const button = (name) => page.getByRole("button", { name, exact: true });
     await nav("Nhóm Facebook");
+    await button("Thao tác danh bạ").click();
     await button("Danh mục").click();
     await button("Thêm danh mục").click();
     await page.getByLabel("Tên danh mục").fill("Tin tức");
@@ -256,7 +336,7 @@ test(
     await page.getByLabel("Tên mẫu").fill("Bản tin");
     await page.getByLabel("Nội dung mẫu").fill("Nội dung ban đầu");
     await button("Lưu mẫu").click();
-    await button("Áp dụng →").click();
+    await button("Áp dụng vào bản đang soạn").click();
     assert.equal(
       await page.getByLabel("Nội dung bài viết").inputValue(),
       "Nội dung ban đầu",
@@ -265,6 +345,12 @@ test(
     const original = await page.evaluate(
       async () => (await window.api.loadSettings()).templates[0].id,
     );
+    await button("Thao tác mẫu Bản tin").focus();
+    await page.keyboard.press("Enter");
+    await button("Sửa").waitFor();
+    await page.keyboard.press("Escape");
+    await button("Sửa").waitFor({ state: "hidden" });
+    await button("Thao tác mẫu Bản tin").click();
     await button("Sửa").click();
     await page.getByLabel("Nội dung mẫu").fill("Nội dung mới");
     await button("Lưu mẫu").click();
@@ -297,7 +383,7 @@ test(
       .getByLabel("Nhóm A", { exact: false })
       .check();
     await button("Xác nhận lựa chọn (1)").click();
-    await button("Chuẩn bị bài viết").click();
+    await button("Chỉ chuẩn bị").click();
     await page.getByText("Thất bại", { exact: true }).first().waitFor();
     await page
       .getByText("Không điền được bài. Kiểm tra tab Facebook.")
@@ -308,6 +394,7 @@ test(
     await button("Xác nhận").click();
     await page.getByText("Chưa có nhóm Facebook", { exact: true }).waitFor();
     await nav("Mẫu nội dung");
+    await button("Thao tác mẫu Bản tin").click();
     await button("Xóa Bản tin").click();
     await button("Xóa mẫu").click();
     await page.getByText("Không có mẫu phù hợp").waitFor();
@@ -383,6 +470,7 @@ test(
     await nav("Nhóm Facebook");
     await button("Lưu trữ Nhóm để lưu trữ").click();
     await button("Xác nhận").click();
+    await button("Thao tác danh bạ").click();
     await button("Nhóm đã lưu trữ").click();
     await button("Khôi phục").waitFor();
     await shot("nhom-luu-tru");
@@ -489,7 +577,7 @@ test(
         "authenticated",
       );
     }, !!process.env.FB_BROWSER_TEST);
-    await button("Chuẩn bị bài viết").click();
+    await button("Chỉ chuẩn bị").click();
     await button("Chuẩn bị cho nhóm còn lại").click();
     await page.getByText("Đã chuẩn bị", { exact: true }).waitFor();
     const capture = async (name) => {
@@ -510,7 +598,7 @@ test(
     await button("Xác nhận tôi đã đăng").click();
     await button("Xác nhận đã đăng").click();
     await page
-      .getByText("Người dùng xác nhận đã đăng", { exact: true })
+      .getByText("Đã đăng — người dùng xác nhận", { exact: true })
       .waitFor();
     await capture("lich-su");
     const sent = await app.evaluate(() => globalThis.testPayload);
@@ -539,6 +627,7 @@ test(
     }
     await nav("Bài viết");
     const row = page.getByRole("row").filter({ hasText: "Bài A" });
+    await button("Thao tác bài Bài A").click();
     await row.getByRole("button", { name: "Lưu trữ", exact: true }).click();
     await button("Xác nhận lưu trữ").click();
     await page.getByLabel("Trạng thái bài").selectOption("archived");
@@ -582,7 +671,7 @@ test(
     await modal
       .getByText("Nội dung cho lịch kiểm thử", { exact: true })
       .waitFor();
-    const date = await modal.getByLabel("Ngày chuẩn bị").inputValue();
+    const date = await modal.getByLabel("Ngày thực hiện").inputValue();
     await shot("tao-lich");
     await button("Lưu lịch").click();
     await page
@@ -595,8 +684,10 @@ test(
     await shot("danh-sach-lich");
     await button("Chỉnh sửa lịch").click();
     await modal.getByLabel("Nội dung lịch").fill("Nội dung riêng của lịch");
-    await button("Lưu lịch").click();
+    await modal.getByLabel("Chế độ khi đến hạn").selectOption("publish");
+    await button("Lưu lịch đăng lên 1 nhóm").click();
     await page.getByText("Nội dung riêng của lịch", { exact: true }).waitFor();
+    await page.getByText("Chế độ: Đăng lên Facebook", { exact: true }).waitFor();
     await button("Lịch tháng").click();
     await button("Tháng sau").click();
     await button("Tháng trước").click();
@@ -751,6 +842,7 @@ test(
     });
     const button = (name) => page.getByRole("button", { name, exact: true });
     await nav("Nhóm Facebook");
+    await button("Thao tác danh bạ").click();
     await button("Nhập nhóm Facebook").click();
     const dialog = page.getByRole("dialog");
     await dialog

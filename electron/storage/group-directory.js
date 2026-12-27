@@ -11,21 +11,28 @@ const fold = (value) =>
 function groupDirectory(db) {
   db.function("fold_group", { deterministic: true }, fold);
   const columns =
-    "g.id,g.name AS label,g.category_id AS folder,g.canonical_url AS url,g.selected AS enabled,g.members_label AS members,g.archived_at";
+    "g.id,g.name AS label,g.category_id AS folder,g.canonical_url AS url,g.selected AS enabled,g.members_label AS members,g.archived_at,(SELECT confirmed_source FROM chrome_joined_groups WHERE group_id=g.id) AS confirmed_source";
   function filter(input = {}) {
-    const { query = "", category = "*", archived = false } = input;
+    const {
+      query = "",
+      category = "*",
+      archived = false,
+      joined = false,
+    } = input;
     if (
       typeof query !== "string" ||
       query.length > 300 ||
       typeof category !== "string" ||
-      typeof archived !== "boolean"
+      typeof archived !== "boolean" ||
+      typeof joined !== "boolean"
     )
       throw new Error("Bộ lọc nhóm không hợp lệ.");
     const term = fold(query.trim());
     return {
       where: `WHERE g.account_id=1 AND g.archived_at IS ${archived ? "NOT " : ""}NULL
+     AND (?=0 OR EXISTS(SELECT 1 FROM chrome_joined_groups c WHERE c.group_id=g.id))
      AND (?='*' OR coalesce(g.category_id,'')=?) AND (?='' OR instr(fold_group(g.name),?)>0 OR instr(g.canonical_url,?)>0)`,
-      args: [category, category, term, term, term],
+      args: [Number(joined), category, category, term, term, term],
     };
   }
   function page(input = {}) {
@@ -131,19 +138,22 @@ function groupDirectory(db) {
       return id;
     });
   }
-  function batch({ ids, kind, value }) {
+  function batch({ ids, kind, value } = {}) {
     if (
       !Array.isArray(ids) ||
       !ids.length ||
       ids.length > 20000 ||
-      ids.some((id) => typeof id !== "string")
+      ids.some((id) => typeof id !== "string" || !id.trim())
     )
       throw new Error("Danh sách nhóm không hợp lệ.");
     const unique = [...new Set(ids)],
       now = Date.now();
     return transaction(db, () => {
       let update, args;
-      if (kind === "archive") {
+      if (kind === "restore") {
+        update = "archived_at=NULL,selected=0";
+        args = [];
+      } else if (kind === "archive") {
         if (unique.some((id) => pending.get(id)))
           throw new Error(
             "Không lưu trữ nhóm đang thuộc lịch chờ hoặc lịch bị lỡ. Không nhóm nào bị thay đổi.",
@@ -168,7 +178,8 @@ function groupDirectory(db) {
       const stmt = db.prepare(
         "UPDATE facebook_groups SET " +
           update +
-          ",updated_at=max(updated_at,?) WHERE id=? AND archived_at IS NULL",
+          ",updated_at=max(updated_at,?) WHERE account_id=1 AND id=? AND archived_at IS " +
+          (kind === "restore" ? "NOT NULL" : "NULL"),
       );
       return unique.reduce(
         (count, id) => count + Number(stmt.run(...args, now, id).changes),
@@ -180,6 +191,13 @@ function groupDirectory(db) {
     page,
     upsert,
     batch,
+    activeMatches(input) {
+      const { where, args } = filter({ ...input, archived: false, joined: false });
+      return db.prepare(
+        "SELECT g.id,g.name AS label,g.canonical_url AS url,g.archived_at FROM facebook_groups g " +
+        where + " ORDER BY g.position,g.id",
+      ).all(...args);
+    },
     ids(input) {
       const { where, args } = filter(input);
       return db

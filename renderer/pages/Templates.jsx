@@ -6,8 +6,11 @@ import {
   Field,
   Modal,
   Empty,
+  MoreActions,
 } from "../components/ui";
+import { DeleteRecords } from "../components/DeleteRecords";
 export function Templates({
+  removeRecords,
   data,
   save,
   notify,
@@ -43,8 +46,8 @@ export function Templates({
           Thêm mẫu
         </Button>
       </Intro>
-      <Search label="Tìm kiếm mẫu nội dung" value={q} onChange={setQuery} />
       <div className="toolbar">
+        <Search label="Tìm kiếm mẫu nội dung" value={q} onChange={setQuery} />
         <select
           aria-label="Lọc danh mục mẫu"
           value={category}
@@ -66,14 +69,15 @@ export function Templates({
             </span>
             <h2>{t.name}</h2>
             {t.category && <small>{t.category}</small>}
-            <p className="bodytext">{t.body}</p>
+            <p className="bodytext excerpt">{t.body}</p>
             <div className="actions">
-              <Button onClick={() => setPreview(t)}>Xem trước</Button>
               <Button
                 onClick={() => openEditor(t.id, window.api.createFromTemplate)}
               >
-                Tạo bài từ mẫu
+                Tạo bài mới
               </Button>
+              <MoreActions label={"Thao tác mẫu " + t.name}>
+              <Button onClick={() => setPreview(t)}>Xem trước</Button>
               <Button icon="pen" onClick={() => setForm(t)}>
                 Sửa
               </Button>
@@ -81,7 +85,8 @@ export function Templates({
                 icon="trash"
                 aria-label={"Xóa " + t.name}
                 onClick={() => setRemove(t)}
-              />
+              >Xóa mẫu</Button>
+              </MoreActions>
               <button
                 className="link push"
                 disabled={!active}
@@ -91,7 +96,7 @@ export function Templates({
                     : applyTemplate(t).catch(notify)
                 }
               >
-                Áp dụng →
+                Áp dụng vào bản đang soạn
               </button>
             </div>
           </section>
@@ -168,22 +173,17 @@ export function Templates({
         </Modal>
       )}
       {remove && (
-        <Modal title="Xóa mẫu nội dung?" close={() => setRemove(null)}>
-          <p>{remove.name}. Các bài đã áp dụng mẫu sẽ không thay đổi.</p>
-          <Button onClick={() => setRemove(null)}>Hủy</Button>{" "}
-          <Button
-            primary
-            onClick={() =>
-              save({
-                templates: data.templates.filter((t) => t.id !== remove.id),
-              })
-                .then(() => setRemove(null))
-                .catch(notify)
-            }
-          >
-            Xóa mẫu
-          </Button>
-        </Modal>
+        <DeleteRecords
+          title="Xóa vĩnh viễn mẫu nội dung?"
+          description={
+            remove.name + ". Nội dung đã sao chép vào bài được giữ nguyên."
+          }
+          ids={[remove.id]}
+          close={() => setRemove(null)}
+          remove={(ids) => removeRecords("templates", ids)}
+          notify={notify}
+          confirmLabel="Xóa mẫu"
+        />
       )}
     </>
   );

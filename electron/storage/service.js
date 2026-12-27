@@ -8,6 +8,7 @@ function workspaceService(dir, emit) {
   const images = require('./post-images').postImages(db,dir);
   const directory=require('./group-directory').groupDirectory(db);
   return {
+    deleteRecords:(kind,ids)=>require('./deletion').deleteRecords(db,kind,ids),
     directory,
     loadLibrary:()=>{const page=directory.page();return {...repo.read(db,false),groups:page.rows.slice(0,4),groupCount:page.total};},
     saveLibrary(data){const model=normalize({...data,groups:[]});transaction(db,()=>repo.write(db,model,{writeCaption:false,includeGroups:false}));},
@@ -18,8 +19,7 @@ function workspaceService(dir, emit) {
     posts: postsRepository(db),
     archivedGroups: () => db.prepare('SELECT id,name AS label,canonical_url AS url,category_id AS folder FROM facebook_groups WHERE archived_at IS NOT NULL ORDER BY position,id').all(),
     restoreGroup(id) {
-      if (typeof id !== 'string' || !id.trim()) throw new Error('Nhóm không hợp lệ.');
-      db.prepare('UPDATE facebook_groups SET archived_at=NULL,updated_at=? WHERE id=? AND archived_at IS NOT NULL').run(Date.now(),id);
+      return directory.batch({ kind: 'restore', ids: [id] });
     },
     archiveGroup(id) {
       if (typeof id !== 'string' || !id.trim()) throw new Error('Nhóm không hợp lệ.');

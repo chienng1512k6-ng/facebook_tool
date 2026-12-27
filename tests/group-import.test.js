@@ -23,6 +23,31 @@ function workspace(t) {
   return { db, dir };
 }
 
+test("Bulk restore touches only archived IDs and preserves links, category and source", (t) => {
+  const { db } = workspace(t);
+  const dir = groupDirectory(db);
+  const folder = db.prepare("SELECT id FROM group_categories LIMIT 1").get().id;
+  const [first, second, untouched, active] = [1, 2, 3, 4].map((n) =>
+    dir.upsert({ label: "Nhóm " + n, folder, url: "https://facebook.com/groups/restore-" + n }));
+  const post = db.prepare("SELECT id FROM posts LIMIT 1").get().id;
+  db.prepare("INSERT INTO post_groups VALUES(?,?,0)").run(post, first);
+  db.prepare("INSERT INTO chrome_joined_groups VALUES(?,?,?)").run(first, "Nguồn cũ", 123);
+  dir.batch({ kind: "default", ids: [first, active], value: true });
+  dir.batch({ kind: "archive", ids: [first, second, untouched] });
+  assert.throws(() => dir.batch({ kind: "restore", ids: [first, " "] }));
+  assert.equal(dir.page({ archived: true }).total, 3);
+  assert.equal(dir.batch({ kind: "restore", ids: [second, first, first, active, "deleted"] }), 2);
+  assert.equal(dir.batch({ kind: "restore", ids: [first] }), 0);
+  assert.deepEqual(dir.ids({ archived: true }), [untouched]);
+  const rows = dir.page().rows;
+  const restored = rows.find((row) => row.id === first);
+  assert.equal(restored.folder, folder);
+  assert.equal(restored.confirmed_source, "Nguồn cũ");
+  assert.equal(restored.enabled, false);
+  assert.equal(rows.find((row) => row.id === active).enabled, true);
+  assert.equal(db.prepare("SELECT group_id FROM post_groups WHERE post_id=?").get(post).group_id, first);
+});
+
 test("Import formats: UTF-8, quotes, same name, missing identity and malformed sources", (t) => {
   const { db } = workspace(t);
   const rows = parse(

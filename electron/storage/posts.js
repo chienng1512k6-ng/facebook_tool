@@ -100,7 +100,8 @@ function postsRepository(db) {
       if (groupIds !== undefined) {
         if (
           !Array.isArray(groupIds) ||
-          groupIds.some((g) => typeof g !== "string") ||
+          groupIds.length > 20000 ||
+          groupIds.some((g) => typeof g !== "string" || !g.trim()) ||
           new Set(groupIds).size !== groupIds.length
         )
           throw new Error("Danh sách nhóm không hợp lệ.");

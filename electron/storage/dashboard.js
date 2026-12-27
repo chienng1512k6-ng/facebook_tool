@@ -35,7 +35,8 @@ function dashboard(db, days, now = Date.now()) {
     SELECT * FROM (
       SELECT id AS target_id,prepared_at AS occurred_at,'prepared' AS event_code FROM run_targets WHERE prepared_at IS NOT NULL
       UNION ALL SELECT id,confirmed_at,'confirmed_posted' FROM run_targets WHERE confirmed_at IS NOT NULL
-      UNION ALL SELECT target_id,occurred_at,event_code FROM activity_logs WHERE target_id IS NOT NULL AND event_code='failed'
+      UNION ALL SELECT target_id,occurred_at,event_code FROM activity_logs
+        WHERE target_id IS NOT NULL AND event_code IN ('failed','published','submit_clicked','pending_review','unknown')
     ) WHERE occurred_at>=? AND occurred_at<=? ORDER BY occurred_at`,
     )
     .all(boundary(first), now);
@@ -44,6 +45,10 @@ function dashboard(db, days, now = Date.now()) {
     date,
     prepared: 0,
     confirmed_posted: 0,
+    published: 0,
+    submit_clicked: 0,
+    pending_review: 0,
+    unknown: 0,
     failed: 0,
   }));
   const seen = new Set();
@@ -57,7 +62,7 @@ function dashboard(db, days, now = Date.now()) {
     }
   }
   const totals = Object.fromEntries(
-    ["prepared", "confirmed_posted", "failed"].map((code) => [
+    ["prepared", "confirmed_posted", "published", "submit_clicked", "pending_review", "unknown", "failed"].map((code) => [
       code,
       new Set(
         candidates.filter((e) => e.event_code === code).map((e) => e.target_id),
@@ -73,7 +78,7 @@ function dashboard(db, days, now = Date.now()) {
     (SELECT count(*) FROM schedules WHERE status='scheduled' AND due_at>?) AS upcoming,
     (SELECT count(*) FROM schedules WHERE status='missed') AS missed,
     (SELECT count(*) FROM runs WHERE status='queued') AS queued,
-    (SELECT count(DISTINCT run_id) FROM run_targets WHERE status='running') AS running`,
+    (SELECT count(DISTINCT run_id) FROM run_targets WHERE status IN ('running','sending')) AS running`,
     )
     .get(now);
   const upcoming = db

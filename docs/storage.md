@@ -98,7 +98,7 @@ Không đổi schema, index hoặc migration. `schedules` giữ tiêu đề, n�
 
 Scheduler hoạt động trong Electron Main sau mở SQLite/migration, kiểm tra mỗi 5 giây, không có timer/thẩm quyền từ renderer. Ở khởi động, sau resume (Electron powerMonitor), hoặc khi hai tick cách nhau hơn 20 giây, mọi lịch scheduled có due_at <= thời điểm kiểm tra trở thành missed. Ở tick bình thường, lịch đến hạn được kiểm tra ảnh/nhóm; nếu không hợp lệ, chuyển missed, báo lý do và yêu cầu sửa hoặc bỏ qua. Lỗi SQLite khi tạo lượt rollback toàn bộ, lịch vẫn scheduled để kiểm tra lại. Không tự chạy lịch missed.
 
-Queue Service tạo snapshot từ lịch, target, dấu dispatched và event trong một transaction; chỉ sau commit scheduler mới đánh thức Worker. UNIQUE(schedule_id) và điều kiện trạng thái bảo vệ chống trùng. Chuẩn bị ngay chỉ áp dụng cho missed; bỏ qua chuyển cancelled. Lịch dispatched không sửa/hủy từ trang lịch; thao tác trên Hàng đợi. Nếu browser chưa sẵn sàng, Worker tạm dừng lượt theo quy tắc Giai đoạn 5. Không tự đăng.
+Queue Service tạo snapshot từ lịch, target, dấu dispatched và event trong một transaction; chỉ sau commit scheduler mới đánh thức Worker. UNIQUE(schedule_id) và điều kiện trạng thái bảo vệ chống trùng. Chuẩn bị ngay chỉ áp dụng cho missed; bỏ qua chuyển cancelled. Lịch dispatched không sửa/hủy từ trang lịch; thao tác trên Hàng đợi. Nếu browser chưa sẵn sàng, Worker tạm dừng lượt theo quy tắc Giai đoạn 5. Mặc định chỉ chuẩn bị; xem chế độ đăng ở cuối tài liệu.
 
 Dashboard: số nhóm/bài/mẫu/lịch/lượt là số hiện tại. Số chuẩn bị và xác nhận dựa trên prepared_at/confirmed_at, số lỗi dựa trên activity_logs, chỉ tính sự kiện của target. Thẻ đếm target khác nhau trong khoảng 7/30 ngày, tính cả hôm nay theo múi giờ ứng dụng. Cột từng ngày đếm target khác nhau trong ngày; một target có lỗi nhiều ngày có thể xuất hiện ở nhiều cột, vì vậy tổng các cột lỗi có thể lớn hơn thẻ tổng. Dữ liệu chuẩn bị không bị mất khi xác nhận đăng.
 
@@ -114,3 +114,47 @@ Xem trước, xác nhận rồi ghi toàn bộ lô trong một transaction do No
 Không có migration. Có thể đề xuất sau nếu cần lưu lâu dài: metadata nguồn nhập, thời điểm nhập gần nhất và ngày tham gia có nguồn rõ ràng, cùng danh sách chờ có thể phục hồi. Không dùng các cột hiện tại cho các ý nghĩa khác.
 
 Danh bạ truy vấn theo trang 50/100, có account_id/archived_at để tận dụng groups_active, sắp xếp position/id. Tìm chứa có bỏ dấu cần quét tập lọc, chạy qua worker thread cùng các thao tác lô; không thêm FTS. Thao tác một nhóm không tải lại danh bạ đầy đủ. Lựa chọn tác vụ lô, lựa chọn mặc định và liên kết post_groups/schedule_groups là riêng biệt. Lưu trữ theo lô là nguyên tử và giữ bảo vệ lịch đang chờ.
+
+
+## Giai đoạn 6.6: xóa dữ liệu và bảo toàn lịch sử
+
+| Trang | Trước Giai đoạn 6.6 | Quy tắc sau khi bổ sung |
+|---|---|---|
+| Tổng quan | Xem thống kê, không xóa | Không thêm xóa từ thống kê. |
+| Nhóm Facebook | Lưu trữ theo nhóm/lô, khôi phục; xóa danh mục | Xóa vĩnh viễn nhóm hoạt động hoặc đã lưu trữ, từng nhóm/lô. Chặn nếu còn liên kết bài, lịch hoặc tác vụ chờ/đang chạy/gián đoạn. Đích lịch sử giữ nguyên snapshot, group_id có thể thành NULL. Xóa danh mục trả nhóm về chưa phân loại qua FK. |
+| Bài viết | Lưu trữ, khôi phục; bỏ liên kết ảnh trong trình soạn | Xóa từng bài/lô kể cả bản lưu trữ. Bất kỳ lịch nào còn tham chiếu bài đều chặn. Liên kết ảnh/nhóm của bài bị xóa theo CASCADE; source_post_id của lượt thủ công có thể NULL, snapshot và log giữ nguyên. |
+| Mẫu nội dung | Xóa mẫu có xác nhận | Xóa theo ID; FK nguồn mẫu trong bài thành NULL. Nội dung đã sao chép vẫn còn. |
+| Lịch đăng | Hủy hoặc bỏ qua, giữ snapshot | Xóa lịch scheduled/missed/cancelled chưa sinh lượt; schedule_groups theo CASCADE. Chặn dispatched/đã có run, kể cả lượt đã xong. |
+| Hàng đợi | Hủy tác vụ chưa chạy, tạm dừng và thử lại | Giữ nguyên; không thêm xóa lượt hoặc tác vụ. |
+| Lịch sử | Đọc snapshot và xác nhận đã đăng | Không xóa. |
+| Cài đặt | Thiết lập cục bộ, không xóa | Không thêm đặt lại hoặc dọn dữ liệu. |
+
+Một transaction cho mỗi yêu cầu xóa. Bản ghi bị ràng buộc hoặc không còn tồn tại được báo riêng; chỉ xóa mục hợp lệ. Lỗi SQLite bất ngờ rollback tất cả thay đổi của lô. Không thay đổi key/trigger, không ngắt thao tác Facebook, không xóa tệp media hoặc rời nhóm Facebook. Nhóm đã bị xóa khỏi danh bạ không còn khả dụng để thử lại, nhưng snapshot lịch sử vẫn đọc được.
+
+### Đề xuất dọn lịch sử — chưa triển khai, cần duyệt riêng
+
+1. Xem trước theo ID lượt hoặc khoảng ngày kết thúc trong múi giờ ứng dụng. Chỉ đưa lượt thủ công đã kết thúc, không có tác vụ chờ/chạy/gián đoạn vào diện xóa. Giữ toàn bộ lượt có schedule_id để không làm mất liên kết và dấu chống sinh lượt trùng. Tùy chọn an toàn hơn là chỉ lọc/ẩn các lượt cũ trong giao diện, không hủy dữ liệu.
+2. Nếu duyệt xóa thật, báo trước số lượt, tác vụ, xác nhận và sự kiện sẽ mất; kiểm tra điều kiện lại trong cùng transaction. Xóa activity_logs tham chiếu lượt/đích trước, rồi run_targets, cuối cùng runs. Không chỉnh lịch, không xóa ảnh. FK RESTRICT và trigger snapshot tiếp tục bật.
+3. Dashboard suy ra số đã chuẩn bị/xác nhận từ run_targets và lỗi từ activity_logs; xóa làm giảm số liệu quá khứ, thay đổi biểu đồ và hoạt động gần đây. Số lịch và lượt hoạt động không bị sửa. Nếu cần số liệu lịch sử không đổi, ưu tiên không xóa; một giải pháp lưu tổng riêng sẽ cần thiết kế/migration được duyệt trước.
+
+
+## Lấy nhóm từ Chrome
+
+Mở Chrome bằng kết nối Facebook của ứng dụng; tự đăng nhập, chọn Profile/Fanpage, mở danh sách nhóm đã tham gia. Trong Nhóm Facebook, chọn **Lấy nhóm từ Chrome**, chọn tab theo tiêu đề/địa chỉ, điền tên nguồn đang hoạt động và chọn **Bắt đầu đọc**. Chỉ chạy trên Facebook khi việc thu thập tự động nằm trong phạm vi Meta cho phép. Không dùng phiên Chrome ngoài ứng dụng hoặc Edge.
+
+Vùng đọc phải có nhãn hoặc tiêu đề rõ nghĩa “nhóm đã tham gia”. Riêng tại đường dẫn `/groups/joins/`, bộ đọc dùng tiêu đề đầy đủ như “Tất cả các nhóm bạn đã tham gia” cùng vùng nội dung tương ứng để hỗ trợ lưới thẻ không có role danh sách. Thanh bên, điều hướng và các vùng gợi ý riêng không được nhập. Bộ đọc có thời gian chờ nội dung tải, không quét toàn trang, không gọi API nội bộ và không tự chuyển danh tính. Nếu nhận diện thất bại, hộp thoại cho biết tiêu đề/đường dẫn tab (không có query string), tiêu đề nhận diện, số vùng ứng viên và lý do loại; không gửi HTML, dữ liệu phiên hay danh sách tên nhóm trong chẩn đoán. Các quy tắc này được kiểm thử với fixture, không chứng minh cấu trúc Facebook thật. Tín hiệu tài khoản được so sánh trong phiên nhưng không xác minh Page ID, và thay đổi không phản ánh trên giao diện có thể không được phát hiện. Không đổi danh tính trong khi đọc.
+
+Mỗi đợt tối đa 75 nhóm đã được chuẩn hóa được ghi bằng cơ chế import hiện có. Nhóm mới không được chọn mặc định; nhóm cũ không bị đổi tên, URL, danh mục, trạng thái lưu trữ hoặc lựa chọn. Migration 4 thêm một bảng chrome_joined_groups tham chiếu nhóm, lưu nhãn nguồn người dùng xác nhận gần nhất và thời điểm quan sát. Bộ lọc **Nhóm tham gia** là các nhóm đã quan sát qua luồng này, không phải danh sách thành viên được Facebook xác minh, cũng không tách thành hệ thống nhiều tài khoản.
+
+Collector giữ quyền trình duyệt độc quyền, không giành quyền khi Worker đang chạy; Worker tiếp tục xử lý hàng đợi sau khi quyền được trả. Bấm **Dừng** không đóng tab; một đợt đang commit có thể kết thúc, các đợt đã ghi vẫn giữ. Dừng sau nhiều lần không có dữ liệu mới, tối đa 15 phút cho một lượt thông thường; không coi đó là cuối danh sách hoặc đã lấy đủ. Không bấm nút tải thêm, không vượt giới hạn hoặc xác minh.
+
+## Chế độ đăng lên Facebook
+
+Migration 5 bổ sung `mode` cho lịch và lượt. Giá trị mặc định `prepare` bảo toàn quyền của mọi lịch/lượt cũ. Lịch đặt rõ `publish` chuyển chế độ cùng snapshot vào lượt khi đến hạn; lịch bị lỡ không tự chạy bù. Bản chụp và chế độ của lượt đã tạo không đổi.
+
+Với lượt đăng, Worker ghi `sending` và `submitted_at` trong transaction **trước** thao tác click. Nếu click hoàn tất, Worker ghi `submit_clicked` (Đã bấm Đăng thành công) rồi chuyển đích; không xác minh xuất bản và không chờ toast, bài mới hay permalink. Nếu click báo lỗi hoặc ứng dụng tắt khi đích còn `sending`, kết quả là `unknown`, không tự gửi lại. Migration 8 giữ nguyên kết quả lịch sử. Các đích đã click không được đưa lại vào hàng đợi.
+
+Luồng đăng chuyển các tệp từ snapshot vào trình soạn, không xác minh số lượng ảnh trước khi đăng và không yêu cầu tín hiệu tải xong. Nếu thao tác chuyển tệp thất bại, giao diện báo lỗi tải, hoặc tín hiệu đang tải không hết trong thời hạn chờ, ứng dụng không bấm Đăng. Nếu không có tín hiệu đang tải hoặc lỗi rõ ràng, ứng dụng kiểm tra lại nhóm, nội dung và nút Đăng trước khi gửi. Nút Đăng khả dụng không phải bằng chứng số ảnh đã tải lên. Chế độ chỉ chuẩn bị không tự gửi bài.
+Migration 6 lưu nhật ký từng bước theo lượt, đích và số lần thử. Trong Hàng đợi/Lịch sử, mở **Chẩn đoán gửi** của đích để xem chế độ mà Worker đọc, nhánh adapter, bước chờ, lý do dừng và dấu đã bắt đầu gọi click. Cấu trúc chẩn đoán chỉ giữ role/quy tắc nhãn, số phần tử, trạng thái hiển thị/khả dụng hoặc số ảnh và tín hiệu tải; không giữ HTML, nội dung bài, đường dẫn ảnh hay thông tin phiên đăng nhập. Nhấn Đăng khi có lượt Chỉ chuẩn bị đang hoạt động không đổi quyền của lượt cũ: ứng dụng báo xung đột và mở lượt hiện có.
+
+Migration 7 cho phép xác nhận một đích chưa rõ kết quả mà không tạo dấu đã chuẩn bị giả. Nhật ký lưu actor=user và thời điểm xác nhận; không gửi lại bài.

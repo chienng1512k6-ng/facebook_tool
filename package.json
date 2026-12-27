@@ -1,7 +1,7 @@
 {
   "name": "Multi-Post",
   "version": "1.0.0",
-  "description": "Standalone desktop app to pre-fill Facebook group posts (caption + photos). Never auto-posts.",
+  "description": "Standalone desktop app to prepare and publish explicitly authorized Facebook group posts.",
   "main": "electron/main.js",
   "author": "",
   "license": "ISC",

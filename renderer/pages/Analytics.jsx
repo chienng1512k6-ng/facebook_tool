@@ -3,6 +3,10 @@ import { localTimestamp } from "../utils/status";
 
 const categories = [
   ["prepared", "Đã chuẩn bị", "#2563eb"],
+  ["published", "Đã đăng", "#15803d"],
+  ["submit_clicked", "Đã bấm Đăng thành công", "#0f766e"],
+  ["pending_review", "Chờ duyệt", "#a16207"],
+  ["unknown", "Chưa rõ", "#475569"],
   ["confirmed_posted", "Xác nhận đã đăng", "#15803d"],
   ["failed", "Thất bại", "#dc2626"],
 ];
@@ -10,6 +14,11 @@ const labels = {
   created: "Tạo lượt",
   started: "Bắt đầu",
   prepared: "Đã chuẩn bị",
+  sending: "Đang gửi",
+  published: "Đã đăng",
+  submit_clicked: "Đã bấm Đăng thành công",
+  pending_review: "Chờ duyệt",
+  unknown: "Chưa rõ kết quả",
   confirmed_posted: "Người dùng xác nhận đã đăng",
   failed: "Thất bại",
   cancelled: "Đã hủy",
@@ -19,6 +28,7 @@ const labels = {
 };
 
 export function Analytics({ data, openRun, openSchedule, go }) {
+  const [hidden, setHidden] = React.useState(new Set());
   const [days, setDays] = React.useState(7),
     [result, setResult] = React.useState(null),
     [error, setError] = React.useState(false);
@@ -62,9 +72,10 @@ export function Analytics({ data, openRun, openSchedule, go }) {
     ["queued", "Lượt đang chờ", "queue"],
     ["running", "Lượt đang xử lý", "queue"],
   ];
+  const shown = categories.filter(([key]) => !hidden.has(key));
   const maximum = Math.max(
     1,
-    ...series.flatMap((day) => categories.map(([key]) => day[key])),
+    ...series.flatMap((day) => shown.map(([key]) => day[key])),
   );
   return (
     <>
@@ -73,10 +84,47 @@ export function Analytics({ data, openRun, openSchedule, go }) {
           <button className="stat" key={key} onClick={() => go(page)}>
             <span>
               {label}
-              <strong>{counts[key]}</strong>
+              <strong>{counts[key].toLocaleString("vi-VN")}</strong>
             </span>
           </button>
         ))}
+      </div>
+      <div className="columns dashboard-priority">
+        <Panel title="Lịch sắp tới">
+          {!upcoming.length ? (
+            <Empty title="Chưa có lịch sắp tới"><Button onClick={() => go("compose")}>Chọn bài để lên lịch</Button></Empty>
+          ) : (
+            upcoming.map((s) => (
+              <div className="listrow" key={s.id}>
+                <div>
+                  <strong>{s.title_snapshot || "Bài chưa đặt tên"}</strong>
+                  <small>{localTimestamp(s.due_at, s.timezone)}</small>
+                </div>
+                <span className="push" />
+                <Button onClick={() => openSchedule(s.id)}>Chi tiết</Button>
+              </div>
+            ))
+          )}
+        </Panel>
+        <Panel title="Hoạt động gần đây" action={<Button onClick={() => go("history")}>Xem lịch sử</Button>}>
+          {!recent.length ? (
+            <Empty title="Chưa có hoạt động" />
+          ) : (
+            recent.slice(0, 4).map((e) => (
+              <div className="listrow" key={e.id}>
+                <div>
+                  <strong>
+                    {labels[e.event_code] ?? "Hoạt động"} ·{" "}
+                    {e.name_snapshot || e.title_snapshot || "Bài chưa đặt tên"}
+                  </strong>
+                  <small>{localTimestamp(e.occurred_at, data.timezone)}</small>
+                </div>
+                <span className="push" />
+                <Button onClick={() => openRun(e.run_id)}>Mở lượt</Button>
+              </div>
+            ))
+          )}
+        </Panel>
       </div>
       <Panel
         title="Hoạt động theo ngày"
@@ -95,17 +143,25 @@ export function Analytics({ data, openRun, openSchedule, go }) {
           Mỗi chỉ số đếm tác vụ nhóm khác nhau trong khoảng chọn. Một nhóm có
           thể có cả lần thất bại và lần chuẩn bị thành công.
         </p>
-        <div className="actions">
+        <div className="actions chart-legend" aria-label="Chuỗi biểu đồ">
           {categories.map(([key, label, color]) => (
-            <span key={key}>
-              <b style={{ color }}>{totals[key]}</b> {label}
-            </span>
+            <Button key={key} aria-pressed={!hidden.has(key)}
+              onClick={() => setHidden((previous) => {
+                const next = new Set(previous);
+                if (next.has(key)) next.delete(key);
+                else next.add(key);
+                return next;
+              })}>
+              <span className="swatch" style={{ background: color }} aria-hidden="true" />
+              {label} <strong>{totals[key].toLocaleString("vi-VN")}</strong>
+            </Button>
           ))}
         </div>
         <div
           className="activity-chart"
           aria-label="Biểu đồ hoạt động theo ngày"
         >
+          <div className="chart-axis" aria-hidden="true"><span>{maximum}</span><span>0</span></div>
           {series.map((day, i) => (
             <div
               className="activity-day"
@@ -119,10 +175,11 @@ export function Analytics({ data, openRun, openSchedule, go }) {
               }
             >
               <div>
-                {categories.map(([key, label, color]) => (
+                {shown.map(([key, label, color]) => (
                   <i
                     key={key}
                     aria-label={label + " " + day[key]}
+                    title={`${day.date} · ${label}: ${day[key].toLocaleString("vi-VN")}`}
                     style={{
                       background: color,
                       height: (100 * day[key]) / maximum + "%",
@@ -139,43 +196,7 @@ export function Analytics({ data, openRun, openSchedule, go }) {
           ))}
         </div>
       </Panel>
-      <div className="columns">
-        <Panel title="Lịch sắp tới">
-          {!upcoming.length ? (
-            <Empty title="Chưa có lịch sắp tới" />
-          ) : (
-            upcoming.map((s) => (
-              <div className="listrow" key={s.id}>
-                <div>
-                  <strong>{s.title_snapshot || "Bài chưa đặt tên"}</strong>
-                  <small>{localTimestamp(s.due_at, s.timezone)}</small>
-                </div>
-                <span className="push" />
-                <Button onClick={() => openSchedule(s.id)}>Chi tiết</Button>
-              </div>
-            ))
-          )}
-        </Panel>
-        <Panel title="Hoạt động gần đây">
-          {!recent.length ? (
-            <Empty title="Chưa có hoạt động" />
-          ) : (
-            recent.map((e) => (
-              <div className="listrow" key={e.id}>
-                <div>
-                  <strong>
-                    {labels[e.event_code] ?? "Hoạt động"} ·{" "}
-                    {e.name_snapshot || e.title_snapshot || "Bài chưa đặt tên"}
-                  </strong>
-                  <small>{localTimestamp(e.occurred_at, data.timezone)}</small>
-                </div>
-                <span className="push" />
-                <Button onClick={() => openRun(e.run_id)}>Mở lượt</Button>
-              </div>
-            ))
-          )}
-        </Panel>
-      </div>
+
     </>
   );
 }

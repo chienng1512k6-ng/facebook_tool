@@ -110,6 +110,7 @@ export function Compose({
 }) {
   const [preview, setPreview] = React.useState(false);
   const [picker, setPicker] = React.useState(false);
+  const [publish, setPublish] = React.useState(false);
   const selected = post.groups.filter((g) => g.archived_at === null);
   const unavailable = post.groups.filter((g) => g.archived_at !== null);
   const [template, setTemplate] = React.useState(null);
@@ -219,8 +220,7 @@ export function Compose({
           )}
           <hr />
           <p>
-            Ứng dụng chỉ điền nội dung. Bạn kiểm tra từng tab và tự nhấn Đăng
-            trên Facebook.
+            “Chỉ chuẩn bị” điền bài để bạn tự đăng. “Đăng” gửi bài lên các nhóm đã chọn.
           </p>
           {conn !== "authenticated" && (
             <button className="link" onClick={() => go("settings")}>
@@ -237,10 +237,23 @@ export function Compose({
             }
             onClick={() => start()}
           >
-            Chuẩn bị bài viết
+            Chỉ chuẩn bị
+          </Button>
+          <Button disabled={busy || !post.body.trim() || !selected.length || conn !== "authenticated"}
+            onClick={() => setPublish(true)}>
+            Đăng lên {selected.length} nhóm
           </Button>
         </Panel>
       </div>
+      {publish && (
+        <Modal title={`Đăng lên ${selected.length} nhóm?`} close={() => setPublish(false)}>
+          <p>Ứng dụng sẽ bấm Đăng trên Facebook cho các nhóm đã chọn, không hỏi lại từng nhóm.</p>
+          <Button primary disabled={busy} onClick={() => {
+            setPublish(false);
+            start(null, "publish");
+          }}>Bắt đầu đăng lên {selected.length} nhóm</Button>
+        </Modal>
+      )}
       {template && (
         <Modal
           title="Thay thế nội dung bài viết?"

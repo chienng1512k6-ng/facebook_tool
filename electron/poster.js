@@ -1,10 +1,14 @@
 const { chromium } = require('playwright');
 const { groupUrl, validateImage } = require('./validation');
 const { EventEmitter } = require('node:events');
+const { submitPost, postingRestricted } = require('./publish');
+const { step, reasons, noTrace } = require('./execution-step');
 
 const COMPOSER_HINTS = ['Write something', "What's on your mind", 'Scrivi qualcosa', 'A cosa stai pensando', 'Bạn viết gì đi', 'Bạn đang nghĩ gì'];
 const changes = new EventEmitter();
 let context = null;
+let browserChannel;
+const lease = require('./browser-lease').browserLease();
 let opening = null;
 let running = false;
 
@@ -30,18 +34,24 @@ async function browserState() {
   } catch { return current === context ? 'unknown' : 'closed'; }
 }
 
-async function connect(dir) {
+async function ensureBrowser(dir) {
   if (!context) {
     for (const channel of ['chrome','msedge']) {
       try {
         context = await chromium.launchPersistentContext(dir, { channel, headless: false, viewport: null, chromiumSandbox: true,
           args: ['--no-first-run', '--no-default-browser-check'] });
+        browserChannel=channel;
         break;
       } catch { /* Try the next installed channel. */ }
     }
     if (!context) throw new Error('Không mở được Chrome hoặc Edge. Kiểm tra trình duyệt và profile.');
     context.on('close', () => { context = null; changes.emit('state', 'closed'); });
   }
+  return context;
+}
+
+async function connect(dir) {
+  await ensureBrowser(dir);
   const state = await browserState();
   if (state === 'login_required' || state === 'unknown') {
     const page = context.pages().find(p => p.url() === 'about:blank') || await context.newPage();
@@ -52,46 +62,120 @@ async function connect(dir) {
 }
 
 function openLogin(dir) {
-  if (!opening) opening = connect(dir).finally(() => { opening = null; });
+  if (!opening) {
+    const release=lease.acquire('login');
+    if(!release)throw new Error('Trình duyệt đang được sử dụng.');
+    opening=connect(dir).finally(()=>{opening=null;release();});
+  }
   return opening;
+}
+
+async function openGroup(dir, input) {
+  const url = groupUrl(input);
+  const release = lease.acquire('open-group');
+  if (!release) throw new Error('Trình duyệt đang được sử dụng. Hãy thử lại khi tác vụ hiện tại kết thúc.');
+  let page, created;
+  try {
+    const current = await ensureBrowser(dir);
+    page = current.pages().find(tab => tab.url() === url);
+    if (!page) {
+      page = current.pages().find(tab => tab.url() === 'about:blank');
+      if (!page) {
+        page = await current.newPage();
+        created = true;
+      }
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    }
+    await page.bringToFront();
+  } catch {
+    if (created) await page.close().catch(() => {});
+    throw new Error('Không mở được nhóm trong trình duyệt của ứng dụng.');
+  } finally {
+    release();
+  }
 }
 
 function loginRedirect(url) {
   return /^https:\/\/(?:www\.|m\.)?facebook\.com\/(?:login|checkpoint|two_step_verification|challenge)(?:[/?#]|$)/i.test(url);
 }
 
-async function fillGroup(current, url, caption, images) {
-  const page = await current.newPage();
+async function fillGroup(current, url, caption, images, publishing) {
+  const trace = publishing?.trace ?? noTrace;
+  const page = await step(trace, 'open_tab', 'navigation_failed', () => current.newPage());
   const ensureDestination = () => {
     if (loginRedirect(page.url())) throw new Error('session_unavailable');
-    if (groupUrl(page.url()) !== url) throw new Error('destination');
+    let actual;
+    try { actual = groupUrl(page.url()); } catch {}
+    if (actual !== url) throw new Error('destination_mismatch');
   };
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
-  ensureDestination();
-  // Scope every operation to this tab; stop on a redirect or detached composer.
-  const hints = new RegExp(COMPOSER_HINTS.join('|'), 'i');
-  const trigger = page.getByText(hints).or(page.getByRole('button', { name: hints })).first();
-  await trigger.click({ timeout: 10000 });
-  const dialog = page.getByRole('dialog').first();
-  await dialog.waitFor({ state: 'visible', timeout: 8000 });
-  const box = await dialog.getByRole('textbox').first().elementHandle({ timeout: 5000 });
-  ensureDestination();
-  await box.fill(caption, { timeout: 5000 });
-  if (images.length) {
-    for (const file of images) await validateImage(file);
-    const input = await dialog.locator('input[type="file"]').first().elementHandle({ timeout: 5000 });
+  await step(trace, 'verify_group', 'navigation_failed', async () => {
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
     ensureDestination();
-    await input.setInputFiles(images);
+  });
+  try {
+    if (publishing && await postingRestricted(page)) throw Error('posting_restricted');
+    // Scope every operation to this tab; stop on a redirect or detached composer.
+    const hints = new RegExp(COMPOSER_HINTS.join('|'), 'i');
+    const trigger = page.getByText(hints).or(page.getByRole('button', { name: hints })).first();
+    const dialogs = page.getByRole('dialog');
+    const dialog = publishing ? dialogs.filter({ has: page.getByRole('textbox') }) : dialogs.first();
+    await step(trace, 'find_dialog', 'composer_unverified', async () => {
+      await trigger.click({ timeout: 10000 });
+      await dialog.waitFor({ state: 'visible', timeout: 8000 });
+      if (publishing && await dialog.getByRole('textbox').count() !== 1) throw Error('editor_unverified');
+    }, async () => {
+      const count = await dialog.count();
+      return { dialogRole: "dialog", labelRule: "dialog_with_editor", dialogs: count,
+        visibleDialogs: await dialogs.count(),
+        allRoleDialogs: await page.getByRole('dialog', { includeHidden: true }).count(),
+        editors: count === 1 ? await dialog.getByRole('textbox').count() : null };
+    });
+    await step(trace, 'fill_text', 'editor_unverified', async () => {
+      ensureDestination();
+      const editors = dialog.getByRole('textbox');
+      if (!publishing) {
+        const box = await editors.first().elementHandle({ timeout: 5000 });
+        await box.fill(caption, { timeout: 5000 });
+        return;
+      }
+      await editors.fill(caption, { timeout: 5000 });
+      const actual = await editors.evaluate(el => (el.value ?? el.innerText).replace(/\r\n/g, "\n"),
+        undefined, { timeout: 1200 });
+      if (actual !== caption.replace(/\r\n/g, "\n")) throw Error('text_mismatch');
+    });
+    if (images.length) {
+      await step(trace, 'attach_images', 'attachment_failed', async () => {
+        for (const file of images) await validateImage(file);
+        const input = await dialog.locator('input[type="file"]').first().elementHandle({ timeout: 5000 });
+        ensureDestination();
+        await input.setInputFiles(images);
+      });
+    } else trace('attach_images', 'skipped', null, { expected: 0 });
+    ensureDestination();
+    if (publishing) {
+      return submitPost({
+        page, dialog, caption, images, destination: url,
+        verifyDestination: ensureDestination, ...publishing,
+      });
+    }
+    return { state: 'ready' };
+  } catch (error) {
+    if (publishing && await postingRestricted(page).catch(() => false)) throw Error('posting_restricted');
+    throw error;
   }
-  ensureDestination();
 }
 
-async function runPost({ caption, groups, images, onProgress }) {
+async function runPost({ caption, groups, images, onProgress, mode = "prepare", beforeSubmit, timing, trace = noTrace }) {
   if (running) throw new Error('Đã có một lượt đang xử lý.');
   running = true;
   try {
     if (typeof caption !== 'string' || !caption.trim() || !Array.isArray(groups) || !groups.length || !Array.isArray(images))
       throw new Error('Dữ liệu bài viết không hợp lệ.');
+    if (!['prepare','publish'].includes(mode) || (mode === 'publish') !== (typeof beforeSubmit === 'function')) {
+      trace('adapter_mode', 'failed', 'mode_mismatch', { mode });
+      throw Error('mode_mismatch');
+    }
+    trace('adapter_mode', 'ok', null, { mode });
     for (const image of images) await validateImage(image);
     const current = context;
     const seen = new Set();
@@ -105,13 +189,15 @@ async function runPost({ caption, groups, images, onProgress }) {
         if (!current || context !== current || await browserState() !== 'authenticated') throw new Error();
         reason = 'fill_failed';
         onProgress({ index, state: 'filling' });
-        await fillGroup(current, url, caption, images);
-        onProgress({ index, state: 'ready' });
+        const result = await fillGroup(current, url, caption, images,
+          mode === 'publish' ? { ...timing, beforeSubmit, trace } : null);
+        onProgress({ index, ...result });
       } catch (error) {
-        if (error.message==='session_unavailable') reason='session_unavailable';
+        if (reasons.has(error.message)) reason=error.message;
         onProgress({ index, state: 'failed', reason });
       }
     }
   } finally { running = false; }
 }
-module.exports = { openLogin, browserState, changes, runPost };
+module.exports = { openLogin, openGroup, browserState, changes, runPost, lease,
+  chromePages:()=>browserChannel==='chrome'?context?.pages()??[]:[] };

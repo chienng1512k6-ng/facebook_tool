@@ -217,7 +217,7 @@ function classify(db, rows) {
   return { counts, all };
 }
 
-function saveImport(db, rows, progress = () => {}) {
+function saveImport(db, rows, progress = () => {}, chromeSource) {
   return transaction(db, () => {
     const result = classify(db, rows),
       now = Date.now();
@@ -232,10 +232,15 @@ function saveImport(db, rows, progress = () => {}) {
     const update = db.prepare(
       "UPDATE facebook_groups SET name=coalesce(?,name),legacy_gid=coalesce(?,legacy_gid),updated_at=max(updated_at,?) WHERE id=?",
     );
+    const observe = chromeSource
+      ? db.prepare(`INSERT INTO chrome_joined_groups VALUES(?,?,?)
+      ON CONFLICT(group_id) DO UPDATE SET confirmed_source=excluded.confirmed_source,observed_at=excluded.observed_at`)
+      : null;
     result.all.forEach((row, i) => {
+      const groupId = row.status === "new" ? randomUUID() : row.group;
       if (row.status === "new")
         add.run(
-          randomUUID(),
+          groupId,
           row.name || row.url,
           row.url,
           row.facebookId,
@@ -243,8 +248,14 @@ function saveImport(db, rows, progress = () => {}) {
           now,
           now,
         );
-      if (row.status === "update")
+      if (row.status === "update" && !observe)
         update.run(row.name || null, row.facebookId, now, row.group);
+      if (
+        observe &&
+        groupId &&
+        ["new", "existing", "update"].includes(row.status)
+      )
+        observe.run(groupId, chromeSource, now);
       if ((i + 1) % 500 === 0) progress(i + 1, result.all.length);
     });
     return { ...result, importedAt: now };

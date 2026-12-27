@@ -13,6 +13,7 @@ function saveSchedule(
     title,
     body,
     refreshImages = false,
+    mode,
   },
   now = Date.now(),
 ) {
@@ -20,7 +21,8 @@ function saveSchedule(
     !Number.isSafeInteger(dueAt) ||
     dueAt <= now ||
     !Array.isArray(groupIds) ||
-    !groupIds.length
+    !groupIds.length ||
+    (mode !== undefined && !["prepare","publish"].includes(mode))
   )
     throw new Error("Lịch hoặc danh sách nhóm không hợp lệ.");
   new Intl.DateTimeFormat("vi", { timeZone: timezone });
@@ -64,11 +66,12 @@ function saveSchedule(
       content,
       JSON.stringify(media),
       now,
+      mode ?? previous?.mode ?? "prepare",
     ];
     if (id) {
       const update = db
         .prepare(
-          "UPDATE schedules SET post_id=?,due_at=?,timezone=?,title_snapshot=?,body_snapshot=?,images_snapshot_json=?,updated_at=?,status='scheduled' WHERE id=? AND status IN ('scheduled','missed')",
+          "UPDATE schedules SET post_id=?,due_at=?,timezone=?,title_snapshot=?,body_snapshot=?,images_snapshot_json=?,updated_at=?,mode=?,status='scheduled' WHERE id=? AND status IN ('scheduled','missed')",
         )
         .run(...values, id);
       if (!update.changes) throw new Error("Không thể sửa lịch.");
@@ -76,7 +79,7 @@ function saveSchedule(
     } else {
       id = randomUUID();
       db.prepare(
-        "INSERT INTO schedules(post_id,due_at,timezone,title_snapshot,body_snapshot,images_snapshot_json,updated_at,id,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO schedules(post_id,due_at,timezone,title_snapshot,body_snapshot,images_snapshot_json,updated_at,mode,id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
       ).run(...values, id, values[6]);
     }
     const add = db.prepare(
@@ -106,7 +109,7 @@ function snapshotRun(db, scheduleId, onCreated = () => {}, options = {}) {
       throw new Error("Lịch không còn chờ xử lý hoặc chưa đến hạn.");
     validate?.(row);
     db.prepare(
-      "INSERT INTO runs(id,schedule_id,source_post_id,title_snapshot,body_snapshot,images_snapshot_json,created_at) VALUES(?,?,?,?,?,?,?)",
+      "INSERT INTO runs(id,schedule_id,source_post_id,title_snapshot,body_snapshot,images_snapshot_json,created_at,mode) VALUES(?,?,?,?,?,?,?,?)",
     ).run(
       id,
       row.id,
@@ -115,6 +118,7 @@ function snapshotRun(db, scheduleId, onCreated = () => {}, options = {}) {
       row.body_snapshot,
       row.images_snapshot_json,
       now,
+      row.mode,
     );
     const groups = db
       .prepare(

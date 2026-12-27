@@ -22,6 +22,26 @@ for (const channel of ['chrome', 'msedge']) {
       await context.route('**/*', async route => {
         const pathname = new URL(route.request().url()).pathname;
         if (pathname === '/groups/bad') return route.fulfill({ contentType: 'text/html', body: '<script>location.replace("https://example.invalid/")</script>' });
+        if (pathname === '/groups/321') return route.fulfill({ contentType: 'text/html; charset=utf-8', body:
+          `<button aria-label="Account"></button><button onclick="document.querySelector('dialog').showModal()">Write something</button>
+          <dialog><textarea></textarea><input type="file" multiple onchange="upload(this)">
+          <div id="attachments"></div>
+          <button id="submit" disabled onclick="post()">Post</button></dialog>
+          <div role="alert" id="result"></div>
+          <script>
+            window.clicks=0;
+            function upload(input) {
+              const names = [...input.files].map(file => file.name);
+              window.uploaded = names;
+              attachments.innerHTML = '<span role="img">Preview</span>'.repeat(3) + '<button>Edit all</button>';
+              document.getElementById('submit').disabled = false;
+            }
+            function post() {
+              window.clicks++;
+              document.querySelector('dialog').close();
+              result.innerHTML = 'Your post was published. <a href="/groups/321/posts/654">View post</a>';
+            }
+          <\/script>` });
         await route.fulfill({ contentType: 'text/html; charset=utf-8', body:
           '<button aria-label="Tài khoản"></button><button onclick="document.querySelector(\'dialog\').showModal()">Bạn viết gì đi</button>' +
           '<dialog><textarea></textarea><input type="file" multiple><button onclick="document.title=\'PUBLISHED\'">Đăng</button></dialog>' });
@@ -30,6 +50,14 @@ for (const channel of ['chrome', 'msedge']) {
     });
     assert.equal(await poster.openLogin(dir), 'login_required');
     await context.addCookies([{ name: 'c_user', value: 'fixture', url: 'https://www.facebook.com' }]);
+    const release = poster.lease.acquire('collector');
+    await assert.rejects(poster.openGroup(dir, 'https://facebook.com/groups/navigation'), /đang được sử dụng/);
+    release();
+    await assert.rejects(poster.openGroup(dir, 'https://example.invalid/groups/navigation'));
+    await poster.openGroup(dir, 'https://facebook.com/groups/navigation/?ref=fixture');
+    await poster.openGroup(dir, 'https://www.facebook.com/groups/navigation');
+    assert.equal(context.pages().filter(page => page.url() === 'https://www.facebook.com/groups/navigation').length, 1);
+    assert.equal(poster.lease.owner, null);
     const image = path.join(dir, 'pixel.gif');
     fs.writeFileSync(image, Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==','base64'));
     const events = [];
@@ -42,6 +70,23 @@ for (const channel of ['chrome', 'msedge']) {
     assert.equal(await draft.locator('textarea').inputValue(), 'Bài nháp');
     assert.equal(await draft.locator('input').evaluate(el => el.files[0].name), 'pixel.gif');
     assert.notEqual(await draft.title(), 'PUBLISHED');
+    const snapshot = Array.from({ length: 16 }, (_, index) => path.join(dir, `photo-${index}.gif`));
+    for (const file of snapshot) fs.copyFileSync(image, file);
+    const publishing = [];
+    let submitCount = 0;
+    await poster.runPost({
+      caption: 'Snapshot', images: snapshot, groups: ['https://facebook.com/groups/321'],
+      mode: 'publish',
+      beforeSubmit: () => { submitCount++; return 'send'; },
+      onProgress: event => publishing.push(event),
+    });
+    assert.equal(submitCount, 1);
+    assert.deepEqual(publishing.at(-1), {
+      index: 0, state: 'submit_clicked',
+    });
+    const sent = context.pages().find(p => p.url().endsWith('/321'));
+    assert.deepEqual(await sent.evaluate(() => [window.clicks, window.uploaded]),
+      [1, snapshot.map((file) => path.basename(file))]);
   });
 }
 

@@ -6,34 +6,51 @@ import {
   Search,
   Modal,
   Empty,
+  MoreActions,
+  TableRegion,
 } from "../components/ui";
 import {
   Categories,
   GroupFilters,
   GroupPager,
+  PageSelection,
   useGroupPage,
 } from "../components/GroupBrowser";
+import { DeleteRecords } from "../components/DeleteRecords";
+import { ChromeGroups } from "../components/ChromeGroups";
 import { GroupImport } from "../components/GroupImport";
-export function Groups({ data, save, notify, open, reloadLibrary }) {
+export function Groups({
+  data,
+  save,
+  notify,
+  open,
+  reloadLibrary,
+  removeRecords,
+}) {
   const [dialog, setDialog] = React.useState(null),
     [form, setForm] = React.useState({});
   const [archived, setArchived] = React.useState(false),
     [selected, setSelected] = React.useState(new Set());
   const [bulkCategory, setBulkCategory] = React.useState(""),
     [busy, setBusy] = React.useState(false);
+  const [deletion, setDeletion] = React.useState(null);
+  const [restoreNotice, setRestoreNotice] = React.useState("");
   const locked = React.useRef(false);
-  const view = useGroupPage(archived),
+  const [joined, setJoined] = React.useState(false);
+  const view = useGroupPage(archived, joined),
     rows = view.result?.rows ?? [];
   const field = (k, v) => setForm((current) => ({ ...current, [k]: v }));
   async function refresh() {
     view.refresh();
     await reloadLibrary();
   }
-  function toggle(id) {
+  function selectRows(rows, select) {
     setSelected((previous) => {
       const next = new Set(previous);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      for (const { id } of rows) {
+        if (select) next.add(id);
+        else next.delete(id);
+      }
       return next;
     });
   }
@@ -53,6 +70,18 @@ export function Groups({ data, save, notify, open, reloadLibrary }) {
   async function batch(kind, ids, value) {
     await window.api.batchGroups({ kind, ids, value });
     await refresh();
+  }
+  function restore(ids) {
+    return action(async () => {
+      setRestoreNotice("");
+      const count = await window.api.batchGroups({ kind: "restore", ids });
+      selectRows(ids.map((id) => ({ id })), false);
+      setRestoreNotice(
+        `Đã khôi phục ${count}/${ids.length} nhóm.` +
+        (count < ids.length ? " Các nhóm còn lại không còn ở trạng thái lưu trữ." : ""),
+      );
+      await refresh();
+    });
   }
   async function submit(e) {
     e.preventDefault();
@@ -88,8 +117,17 @@ export function Groups({ data, save, notify, open, reloadLibrary }) {
         title="Nhóm Facebook"
         detail="Lựa chọn mặc định được sao chép vào bài mới, không thay đổi các bài đã tạo."
       >
+        <Button primary icon="link" onClick={() => setDialog("chrome")}>
+          Lấy nhóm từ Chrome
+        </Button>
+        <Button icon="plus" onClick={() => edit("group", { label: "", url: "", folder: "" })}>
+          Thêm nhóm
+        </Button>
+        <MoreActions label="Thao tác danh bạ">
         <Button
+          disabled={busy}
           onClick={() => {
+            setRestoreNotice("");
             setArchived(!archived);
             setSelected(new Set());
             view.setPage(0);
@@ -104,13 +142,7 @@ export function Groups({ data, save, notify, open, reloadLibrary }) {
         <Button icon="folder" onClick={() => setDialog("categories")}>
           Danh mục
         </Button>
-        <Button
-          primary
-          icon="plus"
-          onClick={() => edit("group", { label: "", url: "", folder: "" })}
-        >
-          Thêm nhóm
-        </Button>
+        </MoreActions>
       </Intro>
       <Panel
         title={
@@ -119,42 +151,77 @@ export function Groups({ data, save, notify, open, reloadLibrary }) {
             : "Danh sách nhóm (" + data.groupCount.toLocaleString("vi-VN") + ")"
         }
       >
+        <div className="actions segmented">
+          <Button
+            aria-pressed={!joined}
+            disabled={busy}
+            onClick={() => {
+              setJoined(false);
+              setSelected(new Set());
+              view.setPage(0);
+            }}
+          >
+            Tất cả nhóm
+          </Button>
+          <Button
+            aria-pressed={joined}
+            disabled={busy}
+            onClick={() => {
+              setJoined(true);
+              setSelected(new Set());
+              view.setPage(0);
+            }}
+          >
+            Nhóm tham gia
+          </Button>
+        </div>
+        {joined && (
+          <p>
+            Nhóm quan sát từ nguồn do người dùng xác nhận. Không xác minh Page
+            ID hoặc tình trạng thành viên.
+          </p>
+        )}
         <GroupFilters
           view={view}
           folders={data.folders}
           label={archived ? "Tìm nhóm đã lưu trữ" : "Tìm tên hoặc URL nhóm"}
         />
-        {!archived && (
-          <div className="toolbar">
-            <strong>Đã chọn {selected.size} nhóm để thao tác</strong>
+        {
+          <div className="toolbar selection-bar">
+            {selected.size > 0 && <>
+              <strong>Đã chọn {selected.size.toLocaleString("vi-VN")} nhóm để thao tác</strong>
+              <small>{rows.filter((g) => selected.has(g.id)).length.toLocaleString("vi-VN")} trên trang này</small>
+            </>}
+            <PageSelection rows={rows} has={(id) => selected.has(id)} change={selectRows} disabled={busy} />
             <Button
-              disabled={busy || !rows.length || view.searchPending}
+              disabled={busy || !view.result?.total}
               onClick={() =>
-                setSelected(
-                  (previous) =>
-                    new Set([...previous, ...rows.map((g) => g.id)]),
-                )
+                action(async () => {
+                  const ids = await window.api.groupIds(view.filters);
+                  selectRows(ids.map((id) => ({ id })), true);
+                })
               }
             >
-              Chọn trang này
+              Chọn toàn bộ kết quả đang lọc ({(view.result?.total ?? 0).toLocaleString("vi-VN")})
             </Button>
-            <Button
-              disabled={busy || !view.result?.total || view.searchPending}
-              onClick={() =>
-                action(async () =>
-                  setSelected(new Set(await window.api.groupIds(view.filters))),
-                )
-              }
-            >
-              Chọn mọi kết quả đang lọc
-            </Button>
-            <Button
+            {selected.size > 0 && <Button
               disabled={!selected.size || busy}
               onClick={() => setSelected(new Set())}
             >
-              Bỏ chọn
-            </Button>
-            {selected.size > 0 && (
+              Bỏ chọn tất cả (mọi trang)
+            </Button>}
+            {archived && selected.size > 0 && (
+              <Button disabled={busy || !selected.size} onClick={() => restore([...selected])}>
+                Khôi phục nhóm đã chọn ({selected.size})
+              </Button>
+            )}
+            {selected.size > 0 && <MoreActions label="Thao tác nhóm đã chọn">
+              <Button icon="trash" disabled={busy}
+                onClick={() => setDeletion({ kind: "groups", ids: [...selected] })}>
+                Xóa vĩnh viễn nhóm đã chọn
+              </Button>
+            </MoreActions>}
+            {!archived && selected.size > 0 && (
               <>
                 <Button
                   disabled={busy}
@@ -163,6 +230,7 @@ export function Groups({ data, save, notify, open, reloadLibrary }) {
                   Phân loại
                 </Button>
                 <Button
+                  primary
                   disabled={busy}
                   onClick={() => setDialog("bulkArchive")}
                 >
@@ -186,23 +254,20 @@ export function Groups({ data, save, notify, open, reloadLibrary }) {
                 </Button>
               </>
             )}
-            <small>
-              “Mọi kết quả đang lọc” gồm các trang của bộ lọc hiện tại, không
-              gồm nhóm lưu trữ.
-            </small>
+            {selected.size > 0 && <small className="toolbar-note">
+              “Toàn bộ kết quả đang lọc” gồm các trang trong chế độ hiện tại. Đổi bộ lọc không bỏ chọn nhóm.
+            </small>}
           </div>
-        )}
+        }
+        {restoreNotice && <p role="status">{restoreNotice}</p>}
         {rows.length > 0 && (
+          <TableRegion label="Danh sách nhóm">
           <table>
             <thead>
               <tr>
-                {!archived && (
-                  <>
-                    <th>Thao tác lô</th>
-                    <th>Mặc định</th>
-                  </>
-                )}
-                <th>Nhóm Facebook</th>
+                <th>Thao tác lô</th>
+                {!archived && <th title="Chỉ sao chép lựa chọn này vào bài mới">Dùng cho bài mới</th>}
+                <th className="record-column">Nhóm Facebook</th>
                 <th>Danh mục</th>
                 <th>Thao tác</th>
               </tr>
@@ -210,31 +275,35 @@ export function Groups({ data, save, notify, open, reloadLibrary }) {
             <tbody>
               {rows.map((g) => (
                 <tr key={g.id}>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={"Đánh dấu " + g.label}
+                      checked={selected.has(g.id)}
+                      disabled={busy}
+                      onChange={() => selectRows([g], !selected.has(g.id))}
+                    />
+                  </td>
                   {!archived && (
-                    <>
-                      <td>
-                        <input
-                          type="checkbox"
-                          aria-label={"Đánh dấu " + g.label}
-                          checked={selected.has(g.id)}
-                          onChange={() => toggle(g.id)}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="checkbox"
-                          aria-label={"Chọn " + g.label}
-                          checked={g.enabled}
-                          disabled={busy}
-                          onChange={() =>
-                            action(() => batch("default", [g.id], !g.enabled))
-                          }
-                        />
-                      </td>
-                    </>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={"Chọn " + g.label}
+                        checked={g.enabled}
+                        disabled={busy}
+                        onChange={() =>
+                          action(() => batch("default", [g.id], !g.enabled))
+                        }
+                      />
+                    </td>
                   )}
                   <td>
                     <strong>{g.label}</strong>
+                    {joined && g.confirmed_source && (
+                      <small>
+                        Nguồn xác nhận gần nhất: {g.confirmed_source}
+                      </small>
+                    )}
                     <button className="url" onClick={() => open(g.url)}>
                       {g.url}
                     </button>
@@ -252,12 +321,7 @@ export function Groups({ data, save, notify, open, reloadLibrary }) {
                     {archived ? (
                       <Button
                         disabled={busy}
-                        onClick={() =>
-                          action(async () => {
-                            await window.api.restoreGroup(g.id);
-                            await refresh();
-                          })
-                        }
+                        onClick={() => restore([g.id])}
                       >
                         Khôi phục
                       </Button>
@@ -277,11 +341,21 @@ export function Groups({ data, save, notify, open, reloadLibrary }) {
                         />
                       </>
                     )}
+                    <MoreActions label={"Thao tác nhóm " + g.label}>
+                    <Button
+                      icon="trash"
+                      aria-label={"Xóa vĩnh viễn nhóm " + g.label}
+                      onClick={() =>
+                        setDeletion({ kind: "groups", ids: [g.id] })
+                      }
+                    >Xóa vĩnh viễn</Button>
+                    </MoreActions>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
+          </TableRegion>
         )}
         {view.result && !rows.length && (
           <Empty
@@ -297,6 +371,19 @@ export function Groups({ data, save, notify, open, reloadLibrary }) {
         )}
         <GroupPager view={view} />
       </Panel>
+      {dialog === "chrome" && (
+        <ChromeGroups
+          close={() => setDialog(null)}
+          notify={notify}
+          onDone={async () => {
+            setJoined(true);
+            setArchived(false);
+            setSelected(new Set());
+            view.setPage(0);
+            await refresh();
+          }}
+        />
+      )}
       {dialog === "import" && (
         <GroupImport
           close={() => setDialog(null)}
@@ -365,7 +452,13 @@ export function Groups({ data, save, notify, open, reloadLibrary }) {
               <Button
                 icon="trash"
                 aria-label={"Xóa " + f.name}
-                onClick={() => edit("removeCategory", f)}
+                onClick={() =>
+                  setDeletion({
+                    kind: "categories",
+                    ids: [f.id],
+                    label: f.name,
+                  })
+                }
               />
             </div>
           ))}
@@ -433,37 +526,50 @@ export function Groups({ data, save, notify, open, reloadLibrary }) {
           </form>
         </Modal>
       )}
-      {["archive", "removeCategory"].includes(dialog) && (
-        <Modal
-          title={dialog === "archive" ? "Lưu trữ nhóm?" : "Xóa danh mục?"}
-          close={() => setDialog(null)}
-        >
+      {deletion && (
+        <DeleteRecords
+          title={
+            deletion.kind === "groups"
+              ? "Xóa vĩnh viễn nhóm?"
+              : "Xóa vĩnh viễn danh mục?"
+          }
+          description={
+            deletion.kind === "groups"
+              ? "Chỉ xóa khỏi danh bạ ứng dụng, không rời nhóm trên Facebook. Lịch sử vẫn còn, nhưng không thể thử lại cho nhóm đã xóa."
+              : deletion.label +
+                ". Các nhóm trong danh mục sẽ chuyển về chưa phân loại."
+          }
+          ids={deletion.ids}
+          close={() => setDeletion(null)}
+          remove={(ids) => removeRecords(deletion.kind, ids)}
+          notify={notify}
+          onDone={(rows) => {
+            setSelected((previous) => {
+              const next = new Set(previous);
+              for (const row of rows)
+                if (row.status !== "blocked") next.delete(row.id);
+              return next;
+            });
+            if (deletion.kind === "categories") view.setCategory("*");
+            view.refresh();
+          }}
+        />
+      )}
+      {dialog === "archive" && (
+        <Modal title="Lưu trữ nhóm?" close={() => setDialog(null)}>
           <p>{form.label || form.name}</p>
           <div className="actions">
             <Button onClick={() => setDialog(null)}>Hủy</Button>
             <Button
               primary
-              onClick={async () => {
-                try {
-                  if (dialog === "archive") {
-                    await batch("archive", [form.id]);
-                    setSelected((previous) => {
-                      const next = new Set(previous);
-                      next.delete(form.id);
-                      return next;
-                    });
-                  } else {
-                    await save({
-                      folders: data.folders.filter((f) => f.id !== form.id),
-                    });
-                    view.setCategory("*");
-                    await refresh();
-                  }
+              disabled={busy}
+              onClick={() =>
+                action(async () => {
+                  await batch("archive", [form.id]);
+                  selectRows([form], false);
                   setDialog(null);
-                } catch (err) {
-                  notify(err);
-                }
-              }}
+                })
+              }
             >
               Xác nhận
             </Button>

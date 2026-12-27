@@ -18,7 +18,12 @@ export function Home({ data, posts, openEditor, go, openRun, openSchedule }) {
       <Intro
         title="Tổng quan"
         detail="Theo dõi không gian làm việc và tiếp tục bài đang soạn."
-      />
+      >
+        {active && <Button icon="pen" onClick={() => openEditor(active.id)}>Tiếp tục soạn bài</Button>}
+        <Button primary icon="plus" onClick={() => openEditor(undefined, window.api.createPost)}>Tạo bài viết</Button>
+      </Intro>
+      {active?.body && <p className="draft-summary excerpt"><strong>Bản đang soạn:</strong> {active.body}</p>}
+      <Analytics {...{ data, go, openRun, openSchedule }} />
       <div className="stats">
         {stats.map(([ic, label, n, page, color]) => (
           <button key={label} className="stat" onClick={() => go(page)}>
@@ -27,47 +32,12 @@ export function Home({ data, posts, openEditor, go, openRun, openSchedule }) {
             </span>
             <span>
               {label}
-              <strong>{n}</strong>
+              <strong>{n.toLocaleString("vi-VN")}</strong>
             </span>
             <Icon name="chevRight" size={15} />
           </button>
         ))}
       </div>
-      <Analytics {...{ data, go, openRun, openSchedule }} />
-      <section className="hero">
-        <div>
-          <span className="heroLabel">
-            <Icon name="pen" size={15} /> BÀI ĐANG SOẠN
-          </span>
-          <h2>
-            {active?.body ? "Tiếp tục soạn bài" : "Bắt đầu bài viết của bạn"}
-          </h2>
-          <p>
-            {active?.body
-              ? active?.body.slice(0, 120)
-              : "Soạn nội dung, đính kèm ảnh và chọn nhóm Facebook."}
-          </p>
-          <Button
-            onClick={() => (active ? openEditor(active.id) : go("compose"))}
-            icon="pen"
-          >
-            {active?.body ? "Mở bản soạn" : "Soạn bài viết"}
-          </Button>
-        </div>
-        <div className="paperArt" aria-hidden="true">
-          <div className="paper back" />
-          <div className="paper front">
-            <span />
-            <i />
-            <i />
-            <b />
-            <b />
-          </div>
-          <div className="artPen">
-            <Icon name="pen" size={26} />
-          </div>
-        </div>
-      </section>
       <div className="columns">
         <Panel
           title="Nhóm Facebook"

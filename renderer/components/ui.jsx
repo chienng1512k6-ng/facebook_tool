@@ -38,11 +38,30 @@ export function Button({ children, icon, primary = false, ...props }) {
     <button
       type="button"
       className={primary ? "btn primary" : "btn"}
+      title={props.title ?? (!children ? props["aria-label"] : undefined)}
       {...props}
     >
       {icon && <Icon name={icon} size={16} />} {children}
     </button>
   );
+}
+export function MoreActions({ label, children }) {
+  const id = React.useId();
+  return (
+    <span className="more-actions">
+      <button type="button" className="btn" title={label} aria-label={label} popovertarget={id}>⋯</button>
+      <div id={id} popover="auto" className="action-popover" role="group" aria-label={label}
+        onClick={(event) => {
+          if (event.target.closest("button:not(:disabled)")) event.currentTarget.hidePopover();
+        }}>
+        {children}
+      </div>
+    </span>
+  );
+}
+
+export function TableRegion({ label, children }) {
+  return <div className="table-region" role="region" aria-label={label} tabIndex={0}>{children}</div>;
 }
 export function Badge({ children, tone = "" }) {
   return (
@@ -116,7 +135,7 @@ export function Intro({ title, detail, children }) {
         <h1>{title}</h1>
         {detail && <p>{detail}</p>}
       </div>
-      <div className="actions">{children}</div>
+      {children && <div className="actions">{children}</div>}
     </div>
   );
 }

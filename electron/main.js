@@ -1,7 +1,9 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, powerMonitor, screen, nativeImage } = require('electron');
+const { normalBounds, lockInteractiveResize } = require('./window-layout');
 const path = require('node:path');
 const {Worker}=require('node:worker_threads');
 const { scheduler } = require('./scheduler');
+const { collector } = require('./chrome-group-collector');
 const { queueWorker } = require('./queue-worker');
 const { workspaceService } = require('./storage/service');
 const { pathToFileURL } = require('node:url');
@@ -17,6 +19,7 @@ let win = null;
 let storage;
 let storageError;
 let importer;
+let chromeCollector;
 let importSequence=0;
 const importRequests=new Map();
 let worker;
@@ -48,9 +51,13 @@ function handle(channel, fn) {
 }
 
 function createWindow() {
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   win = new BrowserWindow({
-    width: 1360,
-    height: 864,
+    ...normalBounds(display.workArea),
+    resizable: true,
+    maximizable: true,
+    fullscreenable: false,
+    backgroundColor: '#F5F7FB',
     icon: path.join(__dirname, '..', 'icon.svg.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -58,6 +65,7 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
+  lockInteractiveResize(win);
   win.webContents.on('will-navigate', event => event.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.removeMenu();
@@ -84,8 +92,9 @@ handle('settings:save', (_event, data) => {
   return true;
 });
 
-handle('shell:open', (_e, url) => {
-  return shell.openExternal(groupUrl(url));
+handle('browser:open-group', async (_e, url) => {
+  try { await poster.openGroup(PROFILE_DIR(), url); }
+  finally { if (!poster.lease.owner) worker?.kick(); }
 });
 
 function workspace() {
@@ -106,6 +115,16 @@ handle('group:restore', (_e,id) => workspace().restoreGroup(id));
 handle('images:list', (_e,id) => {
   workspace().posts.get(id);
   return storage.images.list(id);
+});
+handle('images:thumbnail', async (_e,id) => {
+  const local = workspace();
+  local.posts.get(id);
+  const first = local.images.list(id)[0];
+  if (!first) return null;
+  try {
+    const image = await nativeImage.createThumbnailFromPath(first.path, { width: 96, height: 96 });
+    return image.isEmpty() ? null : image.toDataURL();
+  } catch { return null; }
 });
 async function importImages(_e,id,paths) {
   try { return await storage.images.add(paths,id); }
@@ -173,6 +192,7 @@ handle('library:save',(_e,data)=>{
 });
 handle('groups:page',(_e,filters)=>importRequest('directory-page',filters));
 handle('groups:ids',(_e,filters)=>importRequest('directory-ids',filters));
+handle('groups:active-matches',(_e,filters)=>importRequest('directory-active-matches',filters));
 function groupMutation(fn){
  return (_event,input)=>{
    try{return fn(workspace().directory,input);}
@@ -200,18 +220,32 @@ handle('group-import:report',async(_e,token)=>{
   if(result.canceled)return false;
   return importRequest('report',{token,file:result.filePath});
 });
+handle('records:delete',async(_e,kind,ids)=>{
+  try {
+    const result=kind==='groups'?await importRequest('directory-delete',ids):workspace().deleteRecords(kind,ids);
+    if(kind==='schedules'&&result.some(row=>row.status==='deleted'))send('schedule:changed',{type:'changed'});
+    return result;
+  }catch(error){
+    if(error.code)throw new Error('Không thể xóa dữ liệu. Toàn bộ lô đã được hoàn tác.');
+    throw error;
+  }
+});
+handle('chrome-groups:tabs',()=>{workspace();return chromeCollector.list();});
+handle('chrome-groups:start',(_e,id,source)=>{workspace();return chromeCollector.start(id,source);});
+handle('chrome-groups:stop',()=>{chromeCollector?.stop();});
 handle('group:validate', (_e, url) => groupUrl(url));
 handle('browser:get', () => poster.browserState());
 handle('login:start', async () => {
   try { return await poster.openLogin(PROFILE_DIR()); }
-  catch { throw new Error('Không mở được trang đăng nhập Facebook.'); }
+  catch(error) { if(poster.lease.owner)throw new Error('Chrome đang bận.');throw new Error('Không mở được trang đăng nhập Facebook.'); }
+  finally {if(!poster.lease.owner)worker?.kick();}
 });
 
 function queueAction(action,kick=false) {
   return (_event,...args)=>{
     try {
       const result=action(workspace().queue,...args);
-      if(kick&&!result?.needsConfirmation)worker.kick();
+      if(kick&&!result?.needsConfirmation&&!result?.modeConflict)worker.kick();
       return result;
     } catch(error){
       if(error.code)throw new Error('Không thể cập nhật hàng đợi. Dữ liệu chưa được ghi.');
@@ -219,7 +253,10 @@ function queueAction(action,kick=false) {
     }
   };
 }
-handle('post:run',queueAction((q,id,accepted)=>q.create(id,accepted),true));
+handle('post:run',queueAction((q,id,accepted,mode)=>{
+  if (!['prepare','publish'].includes(mode)) throw new Error('Yêu cầu thiếu chế độ thực thi. Hãy mở lại ứng dụng.');
+  return q.create(id,accepted,mode);
+},true));
 handle('queue:list',queueAction(q=>q.history.list({active:true})));
 handle('queue:detail',queueAction((q,id)=>q.history.detail(id)));
 handle('queue:target',queueAction((q,id,target)=>q.history.target(id,target)));
@@ -262,6 +299,8 @@ else app.whenReady().then(() => {
     storage=workspaceService(dir,queueEvent);
     storage.queue.recover();
     worker=queueWorker(storage.queue,poster,dir,()=>queueEvent({error:true}));
+    chromeCollector=collector({poster,write:(rows,source)=>importRequest('chrome-import',{rows,source}),
+      notify:event=>send('chrome-groups:progress',event),wake:()=>worker.kick()});
     scheduleTimer=scheduler({schedules:storage.schedules,queue:storage.queue,kick:()=>worker.kick(),
       emit:event=>{if(!win)startupNotice=event;else send('schedule:changed',event);}});
     powerMonitor.on('suspend',scheduleTimer.suspend);
@@ -283,4 +322,4 @@ else app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
-app.on('will-quit',()=>{scheduleTimer?.stop();worker?.stop();importer?.terminate();storage?.close();});
+app.on('will-quit',()=>{scheduleTimer?.stop();worker?.stop();chromeCollector?.stop();importer?.terminate();storage?.close();});

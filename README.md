@@ -5,11 +5,12 @@ Facebook groups to post to, then:
 
 1. **Open Facebook & log in** — opens your installed Google Chrome (or Microsoft
    Edge) on the FB login page. Log in once; the session is remembered for next time.
-2. **Fill all selected groups** — opens each selected group in a tab, fills the
-   composer with your caption + photos, then **stops**. You review every tab and
-   click **Post** yourself.
+2. **Prepare only** — fills the composer and leaves the final action to you.
+   **Publish** — after you approve a run or explicitly choose Publish for a
+   schedule, the app clicks Post for each eligible group and records whether
+   the click completed, not whether Facebook published the post.
 
-Nothing is ever posted automatically. The app drives your own installed browser —
+The app drives your own installed browser —
 **Google Chrome or Microsoft Edge must be installed** on the machine.
 
 ## Run from source (dev)
@@ -33,7 +34,8 @@ Produces a Windows x64 NSIS installer in `dist/`. Playwright uses the installed 
   file picking and the SQLite workspace under the app's userData.
 - `electron/poster.js` — launches the user's installed Chrome/Edge via Playwright's
   `channel` option (FB login persists in a profile dir), then fills each group's
-  composer with caption + photos. Never closes tabs, never clicks Post.
+  composer with caption + photos. In publish mode it verifies the composer and
+  hands off to `electron/publish.js` to click Post and record the click result.
 - `renderer/` — the form (caption, photo picker, group list with checkboxes,
   progress log).
 
@@ -69,7 +71,7 @@ Lần nhập đầu sao lưu nguyên byte JSON vào `pre-sqlite-*/`. Sau chuyể
 **Giai đoạn 4:** sau khi nâng cấp thành công sẽ có thêm dấu phiên bản 3 (`post_groups`). Trang **Bài viết** mở danh sách bản nháp; **Tổng quan** mở lại bài đang soạn gần nhất. Nhóm mặc định chỉ được sao chép lúc tạo bài mới. Xem các quy tắc nâng cấp và lưu trữ trong [tài liệu kho dữ liệu](docs/storage.md).
 
 
-**Giai đoạn 6:** mở một bài đã lưu rồi chọn **Lên lịch đăng**. Ứng dụng chỉ chuẩn bị bài khi còn chạy; lịch quá hạn sau khi tắt hoặc ngủ máy cần chọn **Chuẩn bị ngay** hoặc **Bỏ qua**. Không có lịch lặp hoặc tự động bấm Đăng. Xem [quy tắc Scheduler và Dashboard](docs/storage.md#giai-đoạn-6-lịch-một-lần-và-thống-kê).
+**Lên lịch đăng:** mở một bài đã lưu, chọn **Lên lịch đăng** rồi chọn **Chỉ chuẩn bị** hoặc **Đăng lên Facebook**. Lịch cũ giữ chế độ chỉ chuẩn bị. Lịch bị lỡ sau khi tắt hoặc ngủ máy cần được xử lý thủ công. Khi kết quả gửi không rõ, kiểm tra Facebook trước khi chọn thử lại. Xem [quy tắc gửi và phục hồi](docs/storage.md#chế-độ-đăng-lên-facebook).
 
 
 **Giai đoạn 6.5:** vào **Nhóm Facebook → Nhập nhóm Facebook** để chọn JSON/CSV/TXT hoặc dán URL. Kiểm tra báo cáo xem trước trước khi xác nhận. Xem [định dạng và giới hạn nhập nhóm](docs/storage.md#giai-đoạn-65-nhập-danh-bạ-nhóm).

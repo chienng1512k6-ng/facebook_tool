@@ -89,6 +89,7 @@ export function Operations({ page, data, conn, connect, save, notify }) {
             Hiện số thành viên nếu có
           </label>
         </div>
+        <p className="muted">Mật độ áp dụng cho bảng và danh sách. Màu nhấn dùng để làm nổi bật các mục được chọn.</p>
       </Panel>
     </>
   );

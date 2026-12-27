@@ -85,9 +85,9 @@ function App() {
       const messages = {
         paused:
           "Lượt tạm dừng. Kiểm tra đăng nhập hoặc xác minh Facebook nếu cần.",
-        completed: "Đã chuẩn bị xong. Hãy kiểm tra các tab Facebook.",
+        completed: "Lượt đã kết thúc. Xem kết quả từng nhóm trong Lịch sử.",
         partial_failed: "Lượt có nhóm gặp lỗi hoặc bị hủy.",
-        failed: "Không chuẩn bị được lượt. Kiểm tra chi tiết trong Lịch sử.",
+        failed: "Không xử lý được lượt. Kiểm tra chi tiết trong Lịch sử.",
         interrupted: "Lượt bị gián đoạn. Hãy kiểm tra trước khi thử lại.",
       };
       if (messages[event.status]) setInfo(messages[event.status]);
@@ -170,16 +170,14 @@ function App() {
           : "Đã lưu trên máy",
       );
       if (failed.current.has(target)) {
-        const retry = failed.current.get(target);
+        const { patch: retry, groups } = failed.current.get(target);
         const recovered = { ...row, ...retry };
-        if (retry.groupIds)
+        if (retry.groupIds) {
+          const byId = new Map([...groups, ...row.groups].map((group) => [group.id, group]));
           recovered.groups = retry.groupIds.map(
-            (id) =>
-              row.groups.find((g) => g.id === id) || {
-                ...current.current.groups.find((g) => g.id === id),
-                archived_at: null,
-              },
+            (id) => byId.get(id) || { id, label: id },
           );
+        }
         draft.current = recovered;
         setPost(recovered);
       }
@@ -193,33 +191,32 @@ function App() {
   function saveDraft(patch, selectedRows = []) {
     const before = draft.current;
     const row = { ...before, ...patch };
-    if (patch.groupIds)
+    if (patch.groupIds) {
+      const byId = new Map([...before.groups, ...selectedRows].map((group) => [group.id, group]));
       row.groups = patch.groupIds.map(
-        (id) =>
-          before.groups.find((g) => g.id === id) || {
-            ...selectedRows.find((g) => g.id === id),
-            archived_at: null,
-          },
+        (id) => byId.get(id) || { id, label: id },
       );
+    }
     draft.current = row;
     setPost(row);
     setSaved("Đang lưu…");
     const task = queue.current.then(async () => {
-      const retry = { ...failed.current.get(row.id), ...patch };
+      const retry = { ...failed.current.get(row.id)?.patch, ...patch };
+      let persisted;
       try {
-        const persisted = await window.api.savePost(row.id, retry);
-        if (draft.current === row) {
-          draft.current = persisted;
-          setPost(persisted);
-        }
-        failed.current.delete(row.id);
-        if (draft.current === persisted) setSaved("Đã lưu trên máy");
-        await refreshPosts();
+        persisted = await window.api.savePost(row.id, retry);
       } catch (err) {
-        failed.current.set(row.id, retry);
+        failed.current.set(row.id, { patch: retry, groups: row.groups });
         if (draft.current === row) setSaved("Chưa lưu được thay đổi");
         throw err;
       }
+      if (draft.current === row) {
+        draft.current = persisted;
+        setPost(persisted);
+        setSaved("Đã lưu trên máy");
+      }
+      failed.current.delete(row.id);
+      await refreshPosts().catch(notify);
     });
     queue.current = task.catch(() => {});
     return task;
@@ -252,7 +249,7 @@ function App() {
       notify(err);
     }
   }
-  async function start(approvedId = null) {
+  async function start(approvedId = null, mode = "prepare") {
     if (running.current) return;
     running.current = true;
     setBusy(true);
@@ -261,9 +258,15 @@ function App() {
       await queue.current;
       if (failed.current.has(id))
         throw Error("Bài chưa được lưu. Hãy lưu lại trước khi chuẩn bị.");
-      const result = await window.api.runPost(id, approvedId !== null);
+      const result = await window.api.runPost(id, approvedId !== null, mode);
+      if (result.modeConflict) {
+        setRunId(result.id);
+        go("queue");
+        notify(Error("Bài đã có lượt khác chế độ đang chờ hoặc đang chạy. Không đổi chế độ của lượt cũ; hãy kết thúc hoặc hủy lượt đó trước."));
+        return;
+      }
       if (result.needsConfirmation) {
-        setExcluded({ id, names: result.excluded });
+        setExcluded({ id, names: result.excluded, mode, count: result.eligibleCount });
         return;
       }
       setRunId(result.id);
@@ -307,7 +310,26 @@ function App() {
     setRunId(id);
     go("queue");
   }
+  async function removeRecords(kind, ids) {
+    await queue.current;
+    const result = await window.api.deleteRecords(kind, ids);
+    if (kind === "posts") {
+      for (const row of result)
+        if (row.status === "deleted") failed.current.delete(row.id);
+      await refreshPosts().catch(notify);
+    } else if (kind !== "schedules") {
+      try {
+        const model = await window.api.loadLibrary();
+        current.current = committed.current = model;
+        setData(model);
+      } catch (err) {
+        notify(err);
+      }
+    }
+    return result;
+  }
   const props = {
+    removeRecords,
     scheduleId,
     setScheduleId,
     openSchedule,
@@ -333,7 +355,7 @@ function App() {
       if (!id) throw Error("Chưa có bài đang soạn. Hãy tạo bài mới từ mẫu.");
       await queue.current;
       await window.api.savePost(id, {
-        ...failed.current.get(id),
+        ...failed.current.get(id)?.patch,
         body: template.body,
       });
       failed.current.delete(id);
@@ -350,7 +372,7 @@ function App() {
     connect,
     start,
     media,
-    open: (url) => window.api.openExternal(url).catch(notify),
+    open: (url) => window.api.openGroup(url).catch(notify),
   };
   const Page =
     {
@@ -395,7 +417,7 @@ function App() {
           onSaved={(id) => {
             setScheduleDraft(null);
             openSchedule(id);
-            setInfo("Đã lưu lịch chuẩn bị bài.");
+            setInfo("Đã lưu lịch.");
           }}
         />
       )}
@@ -418,12 +440,12 @@ function App() {
           <Button
             primary
             onClick={() => {
-              const id = excluded.id;
+              const { id, mode } = excluded;
               setExcluded(null);
-              start(id);
+              start(id, mode);
             }}
           >
-            Chuẩn bị cho nhóm còn lại
+            {excluded.mode === "publish" ? `Đăng lên ${excluded.count} nhóm còn lại` : "Chuẩn bị cho nhóm còn lại"}
           </Button>
         </Modal>
       )}

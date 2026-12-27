@@ -8,6 +8,7 @@ import {
   Badge,
   Empty,
 } from "../components/ui";
+import { DeleteRecords, useRecordSelection } from "../components/DeleteRecords";
 import { GroupPicker } from "../components/GroupBrowser";
 import { localTimestamp } from "../utils/status";
 import { localParts, shiftDay, dateKey } from "../utils/calendar-time";
@@ -42,6 +43,7 @@ export function ScheduleForm({
     (row?.groups ?? post.groups).filter((g) => g.archived_at === null),
   );
   const [picker, setPicker] = React.useState(false);
+  const [mode, setMode] = React.useState(row?.mode ?? "prepare");
   const [refreshImages, setRefresh] = React.useState(false),
     [busy, setBusy] = React.useState(false);
   const gallery = row ? (refreshImages ? photos : row.images) : photos;
@@ -58,6 +60,7 @@ export function ScheduleForm({
       title,
       body,
       refreshImages,
+      mode,
     };
     try {
       const id = row
@@ -74,14 +77,14 @@ export function ScheduleForm({
   return (
     <>
       <Modal
-        title={row ? "Chỉnh sửa lịch" : "Lên lịch chuẩn bị bài"}
+        title={row ? "Chỉnh sửa lịch" : "Lên lịch đăng"}
         close={() => {
           if (!inFlight.current) close();
         }}
       >
         <form onSubmit={submit}>
           <div className="actions">
-            <Field label="Ngày chuẩn bị">
+            <Field label="Ngày thực hiện">
               <input
                 required
                 type="date"
@@ -89,7 +92,7 @@ export function ScheduleForm({
                 onChange={(e) => setDate(e.target.value)}
               />
             </Field>
-            <Field label="Giờ chuẩn bị">
+            <Field label="Giờ thực hiện">
               <input
                 required
                 type="time"
@@ -98,7 +101,14 @@ export function ScheduleForm({
               />
             </Field>
           </div>
-          <p>Múi giờ: {zone}. Lượt chỉ chuẩn bị bài, không tự đăng.</p>
+          <p>Múi giờ: {zone}.</p>
+          <Field label="Chế độ khi đến hạn">
+            <select value={mode} onChange={(e) => setMode(e.target.value)}>
+              <option value="prepare">Chỉ chuẩn bị</option>
+              <option value="publish">Đăng lên Facebook</option>
+            </select>
+          </Field>
+          {mode === "publish" && <p>Đến hạn, ứng dụng sẽ đăng lên {groups.length} nhóm theo bản chụp lịch.</p>}
           {row ? (
             <>
               <Field label="Tiêu đề lịch">
@@ -156,7 +166,7 @@ export function ScheduleForm({
             className="btn primary"
             disabled={busy || !groups.length || !body.trim()}
           >
-            {busy ? "Đang lưu…" : "Lưu lịch"}
+            {busy ? "Đang lưu…" : mode === "publish" ? `Lưu lịch đăng lên ${groups.length} nhóm` : "Lưu lịch"}
           </button>
         </form>
       </Modal>
@@ -265,6 +275,7 @@ export function Schedules({
   openRun,
   scheduleId,
   setScheduleId,
+  removeRecords,
 }) {
   const [rows, setRows] = React.useState(null),
     [detail, setDetail] = React.useState(null),
@@ -283,6 +294,8 @@ export function Schedules({
     [cancel, setCancel] = React.useState(false);
   const [revision, update] = React.useReducer((n) => n + 1, 0),
     [busy, setBusy] = React.useState(false);
+  const selection = useRecordSelection();
+  const [deletion, setDeletion] = React.useState(null);
   const actionLock = React.useRef(false);
   React.useEffect(() => window.api.onScheduleChanged(update), []);
   React.useEffect(() => {
@@ -345,18 +358,34 @@ export function Schedules({
     <>
       <Intro
         title="Lịch đăng bài"
-        detail="Lịch một lần để chuẩn bị bài. Bạn vẫn tự đăng trên Facebook."
+        detail="Lịch một lần, theo chế độ đăng hoặc chỉ chuẩn bị đã chọn khi lưu."
       >
-        <Button onClick={() => go("compose")}>Chọn bài để lên lịch</Button>
+        <Button primary icon="plus" onClick={() => go("compose")}>Tạo lịch đăng</Button>
       </Intro>
       <Panel title="Các lịch đã lưu">
-        <div className="toolbar">
-          <Button primary={!calendar} onClick={() => setCalendar(false)}>
+        {selection.selected.size > 0 && <div className="actions selection-bar">
+          <strong>Đã chọn {selection.selected.size} lịch</strong>
+          <Button disabled={!selection.selected.size} onClick={selection.clear}>
+            Bỏ chọn lịch
+          </Button>
+          <Button
+            icon="trash"
+            disabled={!selection.selected.size}
+            onClick={() => setDeletion([...selection.selected])}
+          >
+            Xóa vĩnh viễn lịch đã chọn
+          </Button>
+        </div>}
+        <div className="toolbar schedule-view">
+          <div className="actions segmented" role="group" aria-label="Chế độ xem lịch">
+          <Button aria-pressed={!calendar} onClick={() => setCalendar(false)}>
             Danh sách
           </Button>
-          <Button primary={calendar} onClick={() => setCalendar(true)}>
+          <Button aria-pressed={calendar} onClick={() => setCalendar(true)}>
             Lịch tháng
           </Button>
+          </div>
+          <small>Múi giờ hiển thị: {data.timezone}</small>
         </div>
         <div className="toolbar">
           <Search label="Tìm theo tên bài" value={query} onChange={setQuery} />
@@ -418,6 +447,16 @@ export function Schedules({
             )
             .map((s) => (
               <div className="listrow" key={s.id}>
+                <input
+                  type="checkbox"
+                  aria-label={
+                    "Chọn lịch " + (s.title_snapshot || "chưa đặt tên")
+                  }
+                  disabled={!!s.run_id || s.status === "dispatched"}
+                  title={s.run_id || s.status === "dispatched" ? "Lịch đã chuyển vào hàng đợi không thể chọn để xóa" : undefined}
+                  checked={selection.selected.has(s.id)}
+                  onChange={() => selection.toggle(s.id)}
+                />
                 <div>
                   <strong>{s.title_snapshot || "Bài chưa đặt tên"}</strong>
                   <small>
@@ -431,6 +470,16 @@ export function Schedules({
                 <span className="push" />
                 <Badge>{labels[s.status]}</Badge>
                 <Button onClick={() => choose(s.id)}>Chi tiết</Button>
+                {!s.run_id && s.status !== "dispatched" && (
+                  <Button
+                    icon="trash"
+                    aria-label={
+                      "Xóa vĩnh viễn lịch " +
+                      (s.title_snapshot || "chưa đặt tên")
+                    }
+                    onClick={() => setDeletion([s.id])}
+                  />
+                )}
                 {s.run_id && (
                   <Button onClick={() => openRun(s.run_id)}>Mở lượt</Button>
                 )}
@@ -458,6 +507,7 @@ export function Schedules({
             ))}
           </div>
           <p>Nhóm: {detail.groups.map((g) => g.name).join(", ")}</p>
+          <p>{detail.mode === "publish" ? "Chế độ: Đăng lên Facebook" : "Chế độ: Chỉ chuẩn bị"}</p>
           {detail.issue && <p role="alert">{detail.issue}</p>}
           {editable(detail) && (
             <div className="actions">
@@ -481,7 +531,7 @@ export function Schedules({
                     )
                   }
                 >
-                  Chuẩn bị ngay
+                  {detail.mode === "publish" ? `Đăng ngay lên ${detail.groups.length} nhóm` : "Chuẩn bị ngay"}
                 </Button>
               )}
               <Button disabled={busy} onClick={() => setCancel(true)}>
@@ -495,6 +545,29 @@ export function Schedules({
             </Button>
           )}
         </Panel>
+      )}
+      {deletion && (
+        <DeleteRecords
+          title="Xóa vĩnh viễn lịch?"
+          description="Chỉ xóa lịch chưa sinh lượt. Không xóa bài nguồn hoặc tệp ảnh."
+          ids={deletion}
+          close={() => setDeletion(null)}
+          remove={(ids) => removeRecords("schedules", ids)}
+          notify={notify}
+          onDone={(rows) => {
+            selection.clearDeleted(rows);
+            if (
+              rows.some(
+                (row) => row.id === scheduleId && row.status !== "blocked",
+              )
+            ) {
+              setScheduleId(null);
+              setDetail(null);
+              setError("");
+            }
+            update();
+          }}
+        />
       )}
       {edit && detail && (
         <ScheduleForm

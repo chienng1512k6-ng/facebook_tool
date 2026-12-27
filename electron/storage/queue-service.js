@@ -14,16 +14,16 @@ function queueService(db, dir, emit = () => {}, clock=Date.now) {
   function summarize(id) {
     const run = repo.run(id);
     const statuses = repo.targets(id).map((t) => t.status);
-    if (statuses.includes("running")) return;
+    if (statuses.some((s) => s === "running" || s === "sending")) return;
     if (statuses.includes("queued")) {
       if (!["paused", "interrupted"].includes(run.status))
         repo.setRun(id, "queued");
       return;
     }
     const success = statuses.filter(
-      (s) => s === "prepared" || s === "confirmed_posted",
+      (s) => ["prepared","submit_clicked","confirmed_posted","published","pending_review"].includes(s),
     ).length;
-    const status = statuses.includes("interrupted")
+    const status = statuses.some((s) => s === "interrupted" || s === "unknown")
       ? "interrupted"
       : success === statuses.length
         ? "completed"
@@ -57,14 +57,15 @@ function queueService(db, dir, emit = () => {}, clock=Date.now) {
 
   return {
     history: historyService(repo, dir),
-    create: (postId, acceptExcluded = false) => {
+    create: (postId, acceptExcluded = false, mode = "prepare") => {
       if (
         typeof postId !== "string" ||
         !postId.trim() ||
-        typeof acceptExcluded !== "boolean"
+        typeof acceptExcluded !== "boolean" ||
+        !["prepare","publish"].includes(mode)
       )
         throw new Error("ID bài không hợp lệ.");
-      return commit(() => repo.create(postId, acceptExcluded));
+      return commit(() => repo.create(postId, acceptExcluded, mode));
     },
     enqueueSchedule(id,options) {
       const runId = snapshotRun(db, id, (runId) => repo.log(runId, "created"),options);
@@ -75,14 +76,15 @@ function queueService(db, dir, emit = () => {}, clock=Date.now) {
       commit(() => {
         const rows = db
           .prepare(
-            "SELECT id FROM runs WHERE status IN ('queued','running','paused')",
+            "SELECT id FROM runs WHERE status IN ('queued','running','paused') OR EXISTS(SELECT 1 FROM run_targets WHERE run_id=runs.id AND status='sending')",
           )
           .all();
         for (const { id } of rows) {
           for (const target of repo
             .targets(id)
-            .filter((t) => t.status === "running"))
-            repo.finish(target, "interrupted", null);
+            .filter((t) => ["running","sending"].includes(t.status)))
+            repo.finish(target, target.status === "sending" ? "unknown" : "interrupted",
+              target.status === "sending" ? "submit_unknown" : null);
           repo.setRun(id, "interrupted");
           repo.log(id, "interrupted");
           summarize(id);
@@ -93,10 +95,18 @@ function queueService(db, dir, emit = () => {}, clock=Date.now) {
     run: repo.run,
     validTarget: repo.validTarget,
     claim: (target) => commit(() => repo.claim(target), target.run_id),
-    finish: (target, status, reason, sessionLost = false) =>
+    beginSubmit: (target) => commit(() => repo.beginSubmit(target), target.run_id),
+    trace(target, name, result, reason = null, structure = null) {
+      db.prepare(`INSERT INTO execution_steps(run_id,target_id,attempt,step,result,reason,structure,occurred_at)
+        SELECT run_id,id,attempt_count,?,?,?,?,? FROM run_targets WHERE run_id=? AND id=?`)
+        .run(name,result,reason,structure && JSON.stringify(structure),clock(),target.run_id,target.id);
+      emit({ runId: target.run_id });
+    },
+    finish: (target, status, reason, sessionLost = false, postUrl = null) =>
       commit(() => {
-        repo.finish(target, status, reason);
-        if (sessionLost) pause(target.run_id, "session_unavailable");
+        repo.finish(target, status, reason, postUrl);
+        if (sessionLost) pause(target.run_id,
+          ["posting_restricted","submit_unknown"].includes(reason) ? reason : "session_unavailable");
         summarize(target.run_id);
       }, target.run_id),
     pause: (id, reason) => commit(() => pause(id, reason), id),
@@ -113,7 +123,7 @@ function queueService(db, dir, emit = () => {}, clock=Date.now) {
       }, id),
     cancel: (id) =>
       commit(() => {
-        repo.run(id);
+        const run = repo.run(id);
         const targets = repo.targets(id);
         const waiting = targets.filter((target) => target.status === "queued");
         const update = db.prepare(
@@ -123,9 +133,12 @@ function queueService(db, dir, emit = () => {}, clock=Date.now) {
           if (update.run(clock(), target.id).changes)
             repo.log(id, "cancelled", "user", target.id, "user_request");
         }
+        if (run.mode === "publish") {
+          db.prepare("UPDATE run_targets SET error_code='user_request' WHERE run_id=? AND status='running'").run(id);
+        }
         if (waiting.length) summarize(id);
         return {
-          inFlight: repo.targets(id).some((t) => t.status === "running"),
+          inFlight: repo.targets(id).some((t) => ["running","sending"].includes(t.status)),
         };
       }, id),
     retry: (id, ids, checked = false) =>
@@ -140,7 +153,7 @@ function queueService(db, dir, emit = () => {}, clock=Date.now) {
           throw new Error("Danh sách thử lại không hợp lệ.");
         const targets = repo.targets(id);
         const update = db.prepare(
-          "UPDATE run_targets SET status='queued',finished_at=NULL,error_code=NULL WHERE id=?",
+          "UPDATE run_targets SET status='queued',finished_at=NULL,error_code=NULL,submitted_at=NULL WHERE id=?",
         );
         for (const targetId of ids) {
           const target = targets.find((t) => t.id === targetId);
@@ -148,7 +161,7 @@ function queueService(db, dir, emit = () => {}, clock=Date.now) {
             !target ||
             !(
               target.status === "failed" ||
-              (target.status === "interrupted" && checked)
+              (["interrupted","unknown"].includes(target.status) && checked)
             )
           )
             throw new Error(
@@ -160,7 +173,7 @@ function queueService(db, dir, emit = () => {}, clock=Date.now) {
         // Explicit retry resumes processing; targets not selected keep their result.
         repo.setRun(
           id,
-          targets.some((t) => t.status === "running") ? "running" : "queued",
+          targets.some((t) => ["running","sending"].includes(t.status)) ? "running" : "queued",
         );
       }, id),
     confirm: (id, targetId) =>
@@ -169,12 +182,13 @@ function queueService(db, dir, emit = () => {}, clock=Date.now) {
           .targets(repo.run(id).id)
           .find((t) => t.id === targetId);
         if (target?.status === "confirmed_posted") return false;
-        if (target?.status !== "prepared")
-          throw new Error("Chỉ xác nhận tác vụ đã chuẩn bị.");
+        if (!["prepared","unknown"].includes(target?.status))
+          throw new Error("Chỉ xác nhận tác vụ đã chuẩn bị hoặc chưa rõ kết quả.");
         // The existing record_confirmation trigger adds the user event in this transaction.
         db.prepare(
-          "UPDATE run_targets SET status='confirmed_posted',confirmed_at=max(prepared_at,?) WHERE id=? AND status='prepared'",
+          "UPDATE run_targets SET status='confirmed_posted',error_code=NULL,confirmed_at=max(coalesce(submitted_at,prepared_at),?) WHERE id=? AND status IN ('prepared','unknown')",
         ).run(clock(), target.id);
+        if (target.status === "unknown") summarize(id);
         return true;
       }, id),
   };

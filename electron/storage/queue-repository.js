@@ -41,7 +41,7 @@ function queueRepository(db,clock=Date.now) {
     ).run(runId, target, event, actor, reason, at);
   }
 
-  function create(postId, acceptExcluded) {
+  function create(postId, acceptExcluded, mode) {
     const post = db.prepare("SELECT * FROM posts WHERE id=?").get(postId);
     if (!post || post.status !== "draft" || !post.body.trim())
       throw new Error("Bài nháp cần có nội dung trước khi chuẩn bị.");
@@ -60,14 +60,17 @@ function queueRepository(db,clock=Date.now) {
         "Bài không có nhóm hợp lệ. Kiểm tra các nhóm đã lưu trữ hoặc URL.",
       );
     if (excluded.length && !acceptExcluded)
-      return { needsConfirmation: true, excluded };
+      return { needsConfirmation: true, excluded, eligibleCount: eligible.length };
     const duplicate = db
       .prepare(
-        `SELECT id FROM runs WHERE source_post_id=? AND schedule_id IS NULL
-      AND (status IN ('queued','running','paused') OR created_at>=?) ORDER BY created_at DESC LIMIT 1`,
+        `SELECT id,mode FROM runs WHERE source_post_id=? AND schedule_id IS NULL
+      AND (status IN ('queued','running','paused') OR (mode=? AND created_at>=?))
+      ORDER BY (status IN ('queued','running','paused')) DESC,created_at DESC LIMIT 1`,
       )
-      .get(postId, clock() - 2000);
-    if (duplicate) return { id: duplicate.id, excluded, existing: true };
+      .get(postId, mode, clock() - 2000);
+    if (duplicate && duplicate.mode !== mode)
+      return { id: duplicate.id, mode: duplicate.mode, modeConflict: true };
+    if (duplicate) return { id: duplicate.id, mode, excluded, existing: true };
     const id = randomUUID(),
       now = clock();
     const images = db
@@ -76,8 +79,8 @@ function queueRepository(db,clock=Date.now) {
       )
       .all(postId);
     db.prepare(
-      "INSERT INTO runs(id,source_post_id,title_snapshot,body_snapshot,images_snapshot_json,created_at) VALUES(?,?,?,?,?,?)",
-    ).run(id, postId, post.title, post.body, JSON.stringify(images), now);
+      "INSERT INTO runs(id,source_post_id,title_snapshot,body_snapshot,images_snapshot_json,created_at,mode) VALUES(?,?,?,?,?,?,?)",
+    ).run(id, postId, post.title, post.body, JSON.stringify(images), now, mode);
     const add = db.prepare(
       "INSERT INTO run_targets(id,run_id,group_id,name_snapshot,url_snapshot,position) VALUES(?,?,?,?,?,?)",
     );
@@ -85,7 +88,7 @@ function queueRepository(db,clock=Date.now) {
       add.run(randomUUID(), id, g.id, g.name, g.canonical_url, i),
     );
     log(id, "created", "user", null, null, now);
-    return { id, excluded, existing: false };
+    return { id, mode, excluded, existing: false };
   }
 
   function eligibleGroup(group) {
@@ -136,20 +139,43 @@ function queueRepository(db,clock=Date.now) {
     log(row.id, "started", "system", target.id, null, now);
     return true;
   }
-  function finish(target, status, reason) {
+  function beginSubmit(target) {
+    const current = db.prepare("SELECT status,error_code FROM run_targets WHERE id=? AND run_id=?").get(target.id,target.run_id);
+    if (current?.status !== "running") return "stop";
+    if (current.error_code === "user_request") return "cancel";
+    const row = run(target.run_id);
+    if (row.status !== "running") return "hold";
+    if (row.mode !== "publish" || !validTarget(target)) return "invalid";
+    const now = clock();
+    db.prepare("UPDATE run_targets SET status='sending',submitted_at=max(started_at,?) WHERE id=?").run(now,target.id);
+    log(target.run_id,"sending","system",target.id,null,now);
+    return "send";
+  }
+  function finish(target, status, reason, postUrl = null) {
+    if (status === "queued") {
+      const held = db.prepare("UPDATE run_targets SET status='queued',error_code=NULL WHERE id=? AND status='running'").run(target.id);
+      if (!held.changes) throw Error("Tác vụ không còn đang chuẩn bị.");
+      return;
+    }
     const result = db
       .prepare(
         `UPDATE run_targets SET status=?,error_code=?,finished_at=max(started_at,?),
-      prepared_at=CASE WHEN ?='prepared' THEN max(started_at,?) ELSE NULL END WHERE id=? AND status='running'`,
+      prepared_at=CASE WHEN ?='prepared' THEN max(started_at,?) ELSE NULL END,post_url=?
+      WHERE id=? AND (
+        (status='running' AND ? IN ('prepared','interrupted','failed','cancelled')) OR
+        (status='sending' AND (? IN ('submit_clicked','published','pending_review','unknown') OR (?='failed' AND ?='submit_rejected')))
+      )`,
       )
-      .run(status, reason, clock(), status, clock(), target.id);
+      .run(status, reason, clock(), status, clock(), postUrl, target.id, status, status, status, reason);
     if (!result.changes) throw new Error("Tác vụ không còn đang chạy.");
     log(
       target.run_id,
       status,
       "system",
       target.id,
-      reason === "image_unavailable" ? "fill_failed" : reason,
+      reason && !["invalid_group","session_unavailable","fill_failed","user_request",
+        "submit_rejected","submit_unknown","upload_unverified","posting_restricted"].includes(reason)
+        ? "fill_failed" : reason,
     );
   }
   return {
@@ -163,6 +189,7 @@ function queueRepository(db,clock=Date.now) {
     next,
     setRun,
     claim,
+    beginSubmit,
     finish,
   };
 }

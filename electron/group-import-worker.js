@@ -8,6 +8,7 @@ const { parse, classify, saveImport } = require("./storage/group-import");
 const db = new DatabaseSync(workerData.dbFile);
 db.exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=1200");
 const directory = groupDirectory(db);
+const {deleteRecords}=require('./storage/deletion');
 let preview;
 const stats = () => ({
   token: preview.token,
@@ -23,8 +24,11 @@ function get(token) {
 parentPort.on("message", ({ id, action, input }) => {
   try {
     let result;
-    if (action === "directory-page") result = directory.page(input);
+    if(action==="directory-delete")result=deleteRecords(db,"groups",input);
+    else if(action==="chrome-import")result=saveImport(db,parse(JSON.stringify(input.rows),"json"),undefined,input.source).counts;
+    else if (action === "directory-page") result = directory.page(input);
     else if (action === "directory-ids") result = directory.ids(input);
+    else if (action === "directory-active-matches") result = directory.activeMatches(input);
     else if (action === "directory-batch") result = directory.batch(input);
     else if (action === "preview") {
       const { file, format, text } = input;

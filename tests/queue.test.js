@@ -60,7 +60,9 @@ test("Atomic queue insert, durable snapshot, click deduplication, and schedule u
   assert.equal(q.history.list().length, 0);
   f.db.exec("DROP TRIGGER test_fail");
   const { id } = q.create(f.id);
-  assert.deepEqual(q.create(f.id), { id, excluded: [], existing: true });
+  assert.deepEqual(q.create(f.id), { id, mode: "prepare", excluded: [], existing: true });
+  assert.deepEqual(q.create(f.id, false, "publish"), { id, mode: "prepare", modeConflict: true });
+  assert.equal(q.run(id).mode, "prepare");
   assert.equal(q.history.detail(id).targets.length, 3);
   const schedule = saveSchedule(f.db, {
     postId: f.id,

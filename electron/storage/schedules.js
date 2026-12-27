@@ -68,6 +68,7 @@ function scheduleService(db, dir, clock = Date.now) {
       title,
       body,
       refreshImages = false,
+      mode,
     } = input;
     const prior = id === undefined ? null : get(id);
     const zone = prior?.timezone ?? timezone();
@@ -91,6 +92,7 @@ function scheduleService(db, dir, clock = Date.now) {
         title: prior ? title : undefined,
         body: prior ? body : undefined,
         refreshImages,
+        mode,
       },
       clock(),
     );
@@ -99,7 +101,7 @@ function scheduleService(db, dir, clock = Date.now) {
     list: () =>
       db
         .prepare(
-          `SELECT s.id,s.post_id,s.title_snapshot,s.due_at,s.timezone,s.created_at,s.status,r.id AS run_id,
+          `SELECT s.id,s.post_id,s.title_snapshot,s.due_at,s.timezone,s.created_at,s.status,s.mode,r.id AS run_id,
       json_array_length(s.images_snapshot_json) AS image_count,
       (SELECT count(*) FROM schedule_groups WHERE schedule_id=s.id) AS group_count
       FROM schedules s LEFT JOIN runs r ON r.schedule_id=s.id ORDER BY s.due_at,s.id`,

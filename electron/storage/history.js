@@ -29,7 +29,7 @@ function historyService(repo, dir) {
     const term = query.trim().toLocaleLowerCase("vi");
     const rows = repo.db
       .prepare(
-        `SELECT id,title_snapshot,status,created_at,started_at,finished_at FROM runs
+        `SELECT id,title_snapshot,status,mode,created_at,started_at,finished_at FROM runs
       WHERE (?='' OR status=?) AND (? IS NULL OR created_at>=?) AND (? IS NULL OR created_at<?)
       AND (?=0 OR status IN ('queued','running','paused','interrupted')) ORDER BY created_at DESC,rowid DESC`,
       )
@@ -56,6 +56,8 @@ function historyService(repo, dir) {
       images,
       targets: repo.targets(id),
       events: repo.events(id),
+      steps: repo.db.prepare("SELECT * FROM execution_steps WHERE run_id=? ORDER BY id")
+        .all(id).map((row) => ({ ...row, structure: JSON.parse(row.structure) })),
     };
   }
   return {
