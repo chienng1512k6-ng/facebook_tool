@@ -19,6 +19,7 @@ import {
 import { DeleteRecords } from "../components/DeleteRecords";
 import { ChromeGroups } from "../components/ChromeGroups";
 import { GroupImport } from "../components/GroupImport";
+import { PageJoinDialog } from "../components/BrowserWork";
 export function Groups({
   data,
   save,
@@ -186,6 +187,8 @@ export function Groups({
           folders={data.folders}
           label={archived ? "Tìm nhóm đã lưu trữ" : "Tìm tên hoặc URL nhóm"}
         />
+      <Button onClick={()=>setDialog("page-join")}>Gia nhập nhóm bằng Page</Button>
+      {dialog==="page-join" && <PageJoinDialog folders={data.folders} close={()=>setDialog(null)} notify={notify}/>}
         {
           <div className="toolbar selection-bar">
             {selected.size > 0 && <>

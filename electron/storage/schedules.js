@@ -69,6 +69,7 @@ function scheduleService(db, dir, clock = Date.now) {
       body,
       refreshImages = false,
       mode,
+      postDelay,
     } = input;
     const prior = id === undefined ? null : get(id);
     const zone = prior?.timezone ?? timezone();
@@ -93,6 +94,7 @@ function scheduleService(db, dir, clock = Date.now) {
         body: prior ? body : undefined,
         refreshImages,
         mode,
+        postDelay,
       },
       clock(),
     );

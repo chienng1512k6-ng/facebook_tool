@@ -246,6 +246,8 @@ test("Due runs pause for login and verification; dashboard preserves event count
   assert.equal(queue.run(run).status, "paused");
   assert.equal(prepared, 0);
   browser = "authenticated";
+  assert.equal(f.db.prepare("SELECT blocked_reason FROM browser_job_state").get().blocked_reason,"verification");
+  f.db.prepare("UPDATE browser_job_state SET blocked_reason=NULL,blocked_at=NULL").run();
   queue.resume(run);
   await worker.kick();
   assert.equal(prepared, 2);

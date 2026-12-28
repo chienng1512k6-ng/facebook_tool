@@ -41,7 +41,8 @@ function queueRepository(db,clock=Date.now) {
     ).run(runId, target, event, actor, reason, at);
   }
 
-  function create(postId, acceptExcluded, mode) {
+  function create(postId, acceptExcluded, mode, delay) {
+    const postDelay = require("./browser-jobs").delaySeconds(delay ?? db.prepare("SELECT post_default FROM browser_job_state WHERE id=1").get().post_default);
     const post = db.prepare("SELECT * FROM posts WHERE id=?").get(postId);
     if (!post || post.status !== "draft" || !post.body.trim())
       throw new Error("Bài nháp cần có nội dung trước khi chuẩn bị.");
@@ -79,8 +80,9 @@ function queueRepository(db,clock=Date.now) {
       )
       .all(postId);
     db.prepare(
-      "INSERT INTO runs(id,source_post_id,title_snapshot,body_snapshot,images_snapshot_json,created_at,mode) VALUES(?,?,?,?,?,?,?)",
-    ).run(id, postId, post.title, post.body, JSON.stringify(images), now, mode);
+      "INSERT INTO runs(id,source_post_id,title_snapshot,body_snapshot,images_snapshot_json,created_at,mode,post_delay) VALUES(?,?,?,?,?,?,?,?)",
+    ).run(id, postId, post.title, post.body, JSON.stringify(images), now, mode, postDelay);
+    if (mode === "publish") db.prepare("UPDATE browser_job_state SET post_default=? WHERE id=1").run(postDelay);
     const add = db.prepare(
       "INSERT INTO run_targets(id,run_id,group_id,name_snapshot,url_snapshot,position) VALUES(?,?,?,?,?,?)",
     );
@@ -111,10 +113,12 @@ function queueRepository(db,clock=Date.now) {
     return db
       .prepare(
         `SELECT t.* FROM run_targets t JOIN runs r ON r.id=t.run_id
-      WHERE r.status IN ('queued','running') AND t.status='queued'
+      JOIN browser_job_state b ON b.id=1
+      WHERE r.status IN ('queued','running') AND t.status='queued' AND b.blocked_reason IS NULL
+        AND (r.mode!='publish' OR b.post_after<=?)
       ORDER BY r.created_at,r.rowid,t.position LIMIT 1`,
       )
-      .get();
+      .get(clock());
   }
   function setRun(id, status, finished = null) {
     db.prepare("UPDATE runs SET status=?,finished_at=? WHERE id=?").run(
@@ -147,6 +151,8 @@ function queueRepository(db,clock=Date.now) {
     if (row.status !== "running") return "hold";
     if (row.mode !== "publish" || !validTarget(target)) return "invalid";
     const now = clock();
+    const guard = db.prepare("SELECT blocked_reason,post_after FROM browser_job_state WHERE id=1").get();
+    if (guard.blocked_reason || guard.post_after>now) return "hold";
     db.prepare("UPDATE run_targets SET status='sending',submitted_at=max(started_at,?) WHERE id=?").run(now,target.id);
     log(target.run_id,"sending","system",target.id,null,now);
     return "send";
@@ -157,6 +163,7 @@ function queueRepository(db,clock=Date.now) {
       if (!held.changes) throw Error("Tác vụ không còn đang chuẩn bị.");
       return;
     }
+    const sent = db.prepare("SELECT status FROM run_targets WHERE id=?").get(target.id)?.status==="sending";
     const result = db
       .prepare(
         `UPDATE run_targets SET status=?,error_code=?,finished_at=max(started_at,?),
@@ -168,6 +175,10 @@ function queueRepository(db,clock=Date.now) {
       )
       .run(status, reason, clock(), status, clock(), postUrl, target.id, status, status, status, reason);
     if (!result.changes) throw new Error("Tác vụ không còn đang chạy.");
+    if (sent) db.prepare("UPDATE browser_job_state SET post_after=max(post_after,?) WHERE id=1")
+      .run(clock()+run(target.run_id).post_delay*1000);
+    if (reason === "posting_restricted")
+      db.prepare("UPDATE browser_job_state SET blocked_reason=?,blocked_at=?,blocked_source='post' WHERE id=1").run(reason,clock());
     log(
       target.run_id,
       status,

@@ -1,6 +1,7 @@
 import { facebook } from "../utils/status";
 import { Intro, Panel, Badge, Button, Empty, Field } from "../components/ui";
-export function Operations({ page, data, conn, connect, save, notify }) {
+import { UpdatePanel } from "./UpdatePanel";
+export function Operations({ page, data, conn, connect, save, notify, installUpdate }) {
   if (page === "schedule")
     return (
       <>
@@ -62,6 +63,7 @@ export function Operations({ page, data, conn, connect, save, notify }) {
           </p>
         </Panel>
       </div>
+      <UpdatePanel install={installUpdate} />
       <Panel title="Hiển thị">
         <div className="actions">
           <Field label="Mật độ danh sách">

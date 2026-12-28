@@ -94,6 +94,8 @@ export function ImageUploader({ photos, media, notify }) {
     </div>
   );
 }
+import { WorkDelay, validDelay } from "../components/BrowserWork";
+
 export function Compose({
   data,
   photos,
@@ -111,6 +113,12 @@ export function Compose({
   const [preview, setPreview] = React.useState(false);
   const [picker, setPicker] = React.useState(false);
   const [publish, setPublish] = React.useState(false);
+  const [postDelay,setPostDelay] = React.useState(180);
+  React.useEffect(()=>{
+    let live=true;
+    window.api.browserJobsState().then(value=>{if(live)setPostDelay(value.post_default);}).catch(()=>{});
+    return ()=>{live=false;};
+  },[]);
   const selected = post.groups.filter((g) => g.archived_at === null);
   const unavailable = post.groups.filter((g) => g.archived_at !== null);
   const [template, setTemplate] = React.useState(null);
@@ -248,9 +256,11 @@ export function Compose({
       {publish && (
         <Modal title={`Đăng lên ${selected.length} nhóm?`} close={() => setPublish(false)}>
           <p>Ứng dụng sẽ bấm Đăng trên Facebook cho các nhóm đã chọn, không hỏi lại từng nhóm.</p>
-          <Button primary disabled={busy} onClick={() => {
+          <WorkDelay value={postDelay} onChange={setPostDelay} />
+          <p>Đăng từng nhóm. Chưa hỗ trợ “Thêm nhóm” trong một lần gửi vì chưa xác minh được giao diện và kết quả riêng từng nhóm.</p>
+          <Button primary disabled={busy||!validDelay(postDelay)} onClick={() => {
             setPublish(false);
-            start(null, "publish");
+            start(null, "publish", postDelay);
           }}>Bắt đầu đăng lên {selected.length} nhóm</Button>
         </Modal>
       )}

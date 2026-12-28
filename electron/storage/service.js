@@ -10,6 +10,7 @@ function workspaceService(dir, emit) {
   return {
     deleteRecords:(kind,ids)=>require('./deletion').deleteRecords(db,kind,ids),
     directory,
+    browserJobs: require('./browser-jobs').browserJobs(db),
     loadLibrary:()=>{const page=directory.page();return {...repo.read(db,false),groups:page.rows.slice(0,4),groupCount:page.total};},
     saveLibrary(data){const model=normalize({...data,groups:[]});transaction(db,()=>repo.write(db,model,{writeCaption:false,includeGroups:false}));},
     schedules: require('./schedules').scheduleService(db,dir),

@@ -57,7 +57,7 @@ function queueService(db, dir, emit = () => {}, clock=Date.now) {
 
   return {
     history: historyService(repo, dir),
-    create: (postId, acceptExcluded = false, mode = "prepare") => {
+    create: (postId, acceptExcluded = false, mode = "prepare", delay) => {
       if (
         typeof postId !== "string" ||
         !postId.trim() ||
@@ -65,7 +65,7 @@ function queueService(db, dir, emit = () => {}, clock=Date.now) {
         !["prepare","publish"].includes(mode)
       )
         throw new Error("ID bài không hợp lệ.");
-      return commit(() => repo.create(postId, acceptExcluded, mode));
+      return commit(() => repo.create(postId, acceptExcluded, mode, delay));
     },
     enqueueSchedule(id,options) {
       const runId = snapshotRun(db, id, (runId) => repo.log(runId, "created"),options);
@@ -92,6 +92,7 @@ function queueService(db, dir, emit = () => {}, clock=Date.now) {
       });
     },
     next: repo.next,
+    block: reason => commit(() => require("./browser-jobs").browserJobs(db,clock).block(reason,"post")),
     run: repo.run,
     validTarget: repo.validTarget,
     claim: (target) => commit(() => repo.claim(target), target.run_id),

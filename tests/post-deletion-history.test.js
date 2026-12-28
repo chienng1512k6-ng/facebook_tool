@@ -197,6 +197,8 @@ function legacyV8(dir) {
 
 test("Migration 9 preserves populated v8 schedules, targets, snapshots and immutable triggers, and runs once", (t) => {
   const dir = temporary(t), old = legacyV8(dir);
+  // Give the current fixture helpers their required columns while seeding.
+  old.exec(fs.readFileSync(path.join(__dirname,"../electron/storage/browser-jobs.sql"),"utf8"));
   const posts = postsRepository(old), queue = queueService(old, dir);
   const group = groupDirectory(old).upsert({ label: "Legacy", url: "https://facebook.com/groups/legacy", folder: "" });
   const post = posts.create(); posts.save(post, { body: "Legacy snapshot", groupIds: [group] });
@@ -207,6 +209,9 @@ test("Migration 9 preserves populated v8 schedules, targets, snapshots and immut
   const schedules = old.prepare("SELECT * FROM schedules ORDER BY id").all();
   const groups = old.prepare("SELECT * FROM schedule_groups ORDER BY schedule_id").all();
   assert.equal(old.prepare("PRAGMA table_info(schedules)").all().find(c => c.name === "post_id").notnull, 1);
+  old.exec(`DROP TRIGGER immutable_run_post_delay; ALTER TABLE runs DROP COLUMN post_delay;
+    ALTER TABLE schedules DROP COLUMN post_delay; DROP TABLE page_join_targets;
+    DROP TABLE page_join_batches; DROP TABLE browser_job_state;`);
   old.close();
   for (let i = 0; i < 2; i++) {
     const db = openWorkspace(dir);

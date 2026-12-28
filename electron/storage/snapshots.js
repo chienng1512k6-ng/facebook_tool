@@ -14,6 +14,7 @@ function saveSchedule(
     body,
     refreshImages = false,
     mode,
+    postDelay,
   },
   now = Date.now(),
 ) {
@@ -67,11 +68,12 @@ function saveSchedule(
       JSON.stringify(media),
       now,
       mode ?? previous?.mode ?? "prepare",
+      require("./browser-jobs").delaySeconds(postDelay ?? previous?.post_delay),
     ];
     if (id) {
       const update = db
         .prepare(
-          "UPDATE schedules SET post_id=?,due_at=?,timezone=?,title_snapshot=?,body_snapshot=?,images_snapshot_json=?,updated_at=?,mode=?,status='scheduled' WHERE id=? AND status IN ('scheduled','missed')",
+          "UPDATE schedules SET post_id=?,due_at=?,timezone=?,title_snapshot=?,body_snapshot=?,images_snapshot_json=?,updated_at=?,mode=?,post_delay=?,status='scheduled' WHERE id=? AND status IN ('scheduled','missed')",
         )
         .run(...values, id);
       if (!update.changes) throw new Error("Không thể sửa lịch.");
@@ -79,7 +81,7 @@ function saveSchedule(
     } else {
       id = randomUUID();
       db.prepare(
-        "INSERT INTO schedules(post_id,due_at,timezone,title_snapshot,body_snapshot,images_snapshot_json,updated_at,mode,id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO schedules(post_id,due_at,timezone,title_snapshot,body_snapshot,images_snapshot_json,updated_at,mode,post_delay,id,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
       ).run(...values, id, values[6]);
     }
     const add = db.prepare(
@@ -109,7 +111,7 @@ function snapshotRun(db, scheduleId, onCreated = () => {}, options = {}) {
       throw new Error("Lịch không còn chờ xử lý hoặc chưa đến hạn.");
     validate?.(row);
     db.prepare(
-      "INSERT INTO runs(id,schedule_id,source_post_id,title_snapshot,body_snapshot,images_snapshot_json,created_at,mode) VALUES(?,?,?,?,?,?,?,?)",
+      "INSERT INTO runs(id,schedule_id,source_post_id,title_snapshot,body_snapshot,images_snapshot_json,created_at,mode,post_delay) VALUES(?,?,?,?,?,?,?,?,?)",
     ).run(
       id,
       row.id,
@@ -119,6 +121,7 @@ function snapshotRun(db, scheduleId, onCreated = () => {}, options = {}) {
       row.images_snapshot_json,
       now,
       row.mode,
+      row.post_delay,
     );
     const groups = db
       .prepare(

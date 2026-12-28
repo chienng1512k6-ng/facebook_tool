@@ -5,7 +5,8 @@ const { uploadStatus } = require("./composer-media");
 
 const postButton = /^(?:Đăng(?: bài viết)?|Post(?: to (?:this )?group)?|Publish(?: post)?|Pubblica)$/i;
 const signals = '[role="alert"]:visible,[role="status"]:visible,[aria-live="polite"]:visible,[aria-live="assertive"]:visible';
-const postingBlocked = /^(?:Bạn không thể đăng bài (?:ngay lúc này|trong nhóm này)|Bạn tạm thời bị chặn đăng bài|You (?:can't post (?:right now|in this group)|are temporarily blocked from posting))[.!]?$/i;
+const postingBlocked = /^(?:Bạn không thể đăng bài ngay lúc này|Bạn tạm thời bị chặn đăng bài|You (?:can't post right now|are temporarily blocked from posting))[.!]?$/i;
+const groupPostingBlocked = /^(?:Bạn không thể đăng bài trong nhóm này|You can't post in this group)[.!]?$/i;
 
 async function visibleSignals(scope) {
   return scope.locator(signals).evaluateAll((nodes) => nodes.map((el) => {
@@ -21,6 +22,10 @@ async function visibleSignals(scope) {
 
 async function postingRestricted(scope) {
   return (await visibleSignals(scope)).some(({ text }) => postingBlocked.test(text));
+}
+
+async function groupPostingRestricted(scope) {
+  return (await visibleSignals(scope)).some(({ text }) => groupPostingBlocked.test(text));
 }
 
 async function until(ms, probe) {
@@ -45,6 +50,7 @@ async function submitPost({ page, dialog, caption, images, destination, verifyDe
     if (await editor.evaluate(normalizeEditor, undefined, { timeout: 350 }) !== normalize(caption))
       throw Error("text_mismatch");
     if (await postingRestricted(page)) throw Error("posting_restricted");
+    if (await groupPostingRestricted(page)) throw Error("invalid_group");
   }
   async function describe() {
     const dialogs = await dialog.count();
@@ -147,6 +153,8 @@ async function submitPost({ page, dialog, caption, images, destination, verifyDe
     try {
       await button.click({ timeout: 4000, noWaitAfter: true });
       trace("click", "ok");
+      if (await postingRestricted(page).catch(() => false))
+        return { state: "unknown", reason: "posting_restricted", halt: true };
       return { state: "submit_clicked" };
     } catch (error) {
       trace("click", "failed", error.name === "TimeoutError" ? "click_timeout" : "click_failed");
@@ -163,4 +171,4 @@ function normalizeEditor(el) {
   return (el.value ?? el.innerText).replace(/\r\n/g, "\n");
 }
 
-module.exports = { submitPost, postingRestricted };
+module.exports = { submitPost, postingRestricted, groupPostingRestricted };

@@ -249,7 +249,7 @@ function App() {
       notify(err);
     }
   }
-  async function start(approvedId = null, mode = "prepare") {
+  async function start(approvedId = null, mode = "prepare", delay) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
@@ -258,7 +258,7 @@ function App() {
       await queue.current;
       if (failed.current.has(id))
         throw Error("Bài chưa được lưu. Hãy lưu lại trước khi chuẩn bị.");
-      const result = await window.api.runPost(id, approvedId !== null, mode);
+      const result = await window.api.runPost(id, approvedId !== null, mode, delay);
       if (result.modeConflict) {
         setRunId(result.id);
         go("queue");
@@ -266,7 +266,7 @@ function App() {
         return;
       }
       if (result.needsConfirmation) {
-        setExcluded({ id, names: result.excluded, mode, count: result.eligibleCount });
+        setExcluded({ id, names: result.excluded, mode, delay, count: result.eligibleCount });
         return;
       }
       setRunId(result.id);
@@ -370,6 +370,12 @@ function App() {
     notify,
     save,
     connect,
+    installUpdate: async () => {
+      await queue.current;
+      if (failed.current.size)
+        throw Error("Hãy lưu lại các thay đổi chưa lưu trước khi cập nhật.");
+      return window.api.installUpdate();
+    },
     start,
     media,
     open: (url) => window.api.openGroup(url).catch(notify),
@@ -440,9 +446,9 @@ function App() {
           <Button
             primary
             onClick={() => {
-              const { id, mode } = excluded;
+              const { id, mode, delay } = excluded;
               setExcluded(null);
-              start(id, mode);
+              start(id, mode, delay);
             }}
           >
             {excluded.mode === "publish" ? `Đăng lên ${excluded.count} nhóm còn lại` : "Chuẩn bị cho nhóm còn lại"}

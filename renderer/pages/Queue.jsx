@@ -338,6 +338,8 @@ function dateBoundary(value, zone, next = false) {
   return midnight - offsetAt(midnight - offsetAt(midnight));
 }
 
+import { AccountWorkStatus } from "../components/BrowserWork";
+
 export function QueuePage({ page, runId, setRunId, data, notify, open }) {
   const history = page === "history";
   const [rows, setRows] = React.useState(null),
@@ -423,6 +425,7 @@ export function QueuePage({ page, runId, setRunId, data, notify, open }) {
             : "Theo dõi các lượt chuẩn bị hoặc đăng được lưu trên máy."
         }
       />
+      {!history && <AccountWorkStatus notify={notify}/>}
       {error && (
         <p role="alert">
           {error}{" "}

@@ -10,6 +10,7 @@ import {
 } from "../components/ui";
 import { DeleteRecords, useRecordSelection } from "../components/DeleteRecords";
 import { GroupPicker } from "../components/GroupBrowser";
+import { WorkDelay, validDelay } from "../components/BrowserWork";
 import { localTimestamp } from "../utils/status";
 import { localParts, shiftDay, dateKey } from "../utils/calendar-time";
 
@@ -44,6 +45,7 @@ export function ScheduleForm({
   );
   const [picker, setPicker] = React.useState(false);
   const [mode, setMode] = React.useState(row?.mode ?? "prepare");
+  const [postDelay,setPostDelay] = React.useState(row?.post_delay ?? 180);
   const [refreshImages, setRefresh] = React.useState(false),
     [busy, setBusy] = React.useState(false);
   const gallery = row ? (refreshImages ? photos : row.images) : photos;
@@ -51,6 +53,7 @@ export function ScheduleForm({
   async function submit(e) {
     e.preventDefault();
     if (inFlight.current) return;
+    if (!validDelay(postDelay)) return notify(Error("Khoảng nghỉ phải từ 1 giây đến 24 giờ."));
     inFlight.current = true;
     setBusy(true);
     const input = {
@@ -61,6 +64,7 @@ export function ScheduleForm({
       body,
       refreshImages,
       mode,
+      postDelay,
     };
     try {
       const id = row
@@ -108,7 +112,10 @@ export function ScheduleForm({
               <option value="publish">Đăng lên Facebook</option>
             </select>
           </Field>
-          {mode === "publish" && <p>Đến hạn, ứng dụng sẽ đăng lên {groups.length} nhóm theo bản chụp lịch.</p>}
+          {mode === "publish" && <>
+            <p>Đến hạn, ứng dụng sẽ đăng lên {groups.length} nhóm theo bản chụp lịch.</p>
+            <WorkDelay value={postDelay} onChange={setPostDelay} />
+          </>}
           {row ? (
             <>
               <Field label="Tiêu đề lịch">

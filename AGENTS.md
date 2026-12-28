@@ -12,6 +12,8 @@ Facebook Tools là ứng dụng desktop quản lý nhóm và chuẩn bị bài v
 - Phải có xác nhận chủ động của người dùng trước khi đăng bài. Chọn và xác nhận chế độ đăng cho một lượt hoặc cấu hình lịch cho phép chạy trong phạm vi các đích đã chọn; thao tác chỉ chuẩn bị không cấp quyền đăng.
 - Tôn trọng quyền truy cập, điều khoản Facebook và quy định của nhóm.
 - Kiểm thử sau mỗi thay đổi lớn và ghi lại các quyết định kiến trúc quan trọng.
+- Chạy `npm run build:renderer`, các bài kiểm thử liên quan và `git diff --check`. Khi sửa đóng gói, build vào thư mục riêng nếu cần giữ bản cũ; chạy `node scripts/verify-windows-release.js <thư-mục-build>`.
+- Dùng SQLite, hồ sơ trình duyệt và trang mô phỏng riêng. Không chạy bộ cài trên môi trường đang dùng để thử nâng cấp, không đưa artifact loopback vào GitHub Releases, không xóa dữ liệu thật để xử lý migration lỗi.
 
 ## Phạm vi hiện có
 

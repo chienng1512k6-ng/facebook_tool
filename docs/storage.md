@@ -14,7 +14,7 @@
 
 ## SQLite và migration
 
-[DDL gốc](../electron/storage/schema.sql) và [các migration trong connection.js](../electron/storage/connection.js) là nguồn chính xác cho kiểu cột, giá trị mặc định, chỉ mục, CHECK, trigger và khóa ngoại. Phiên bản hiện tại là 9, gồm 16 bảng. Tất cả bảng đều STRICT; thời điểm là INTEGER UTC epoch milliseconds. ID nghiệp vụ TEXT ổn định; không sử dụng vị trí trong mảng hay tên làm khóa. Giữ một tài khoản cục bộ duy nhất. Không lưu dữ liệu xác thực.
+[DDL gốc](../electron/storage/schema.sql) và [các migration trong connection.js](../electron/storage/connection.js) là nguồn chính xác cho kiểu cột, giá trị mặc định, chỉ mục, CHECK, trigger và khóa ngoại. Phiên bản hiện tại là 12, gồm 19 bảng. Tất cả bảng đều STRICT; thời điểm là INTEGER UTC epoch milliseconds. ID nghiệp vụ TEXT ổn định; không sử dụng vị trí trong mảng hay tên làm khóa. Giữ một tài khoản cục bộ duy nhất. Không lưu dữ liệu xác thực.
 
 | Bảng | Khóa và trách nhiệm |
 |---|---|
@@ -57,7 +57,7 @@ erDiagram
   run_targets o|--o{ activity_logs : "ghi nhật ký"
 ```
 
-Dấu 1 đại diện schema ban đầu; dấu 2 ghi cách khởi tạo dữ liệu (legacy_json hoặc fresh_install), không phải một lần nhập mỗi khi mở. Các dấu 3–9 lần lượt là post_groups, chrome_joined_groups, publish, execution_steps, reconcile, submit_clicked và detachable_posts.
+Dấu 1 đại diện schema ban đầu; dấu 2 ghi cách khởi tạo dữ liệu (legacy_json hoặc fresh_install), không phải một lần nhập mỗi khi mở. Các dấu 3–9 lần lượt là post_groups, chrome_joined_groups, publish, execution_steps, reconcile, submit_clicked và detachable_posts. Dấu 10 mở rộng hàng đợi trình duyệt, dấu 11 giữ lịch sử hủy và dấu 12 ghi thông tin dừng.
 
 Kiểm tra trên bản sao ở chế độ chỉ đọc, ví dụ bằng sqlite3 nếu đã cài:
 
@@ -67,9 +67,13 @@ PRAGMA foreign_key_check;
 SELECT version,name,source_kind FROM schema_migrations ORDER BY version;
 ```
 
-Kết quả mong đợi: integrity_check trả ok, foreign_key_check không có dòng lỗi, phiên bản lớn nhất là 9.
+Kết quả mong đợi: integrity_check trả ok, foreign_key_check không có dòng lỗi, phiên bản lớn nhất là 12.
 
 ## Quy tắc lưu trữ chung
+
+Migration 10 thêm `post_delay` cho lịch và lượt (mặc định 180 giây), cùng ba bảng hàng đợi trình duyệt. `runs.post_delay` bất biến; chỉnh lịch không đổi lượt đã sinh. Khoảng nghỉ đăng tính từ lúc lưu kết quả gửi và giữ bằng `post_after`. Gia nhập không dùng `post_after`, `join_after` hay `delay_seconds`; hai trường gia nhập cũ được giữ để bảo toàn dữ liệu. Migration 11 lưu mục đã hủy theo lượt và giữ khóa chống trùng cho mục chưa hủy. Migration 12 bổ sung nguồn, lý do, thời điểm tạm dừng lượt gia nhập và nguồn chặn tài khoản; dữ liệu cũ không được gán suy đoán.
+
+Tác vụ gia nhập khóa chính theo lượt và URL, chống trùng theo Page ID và URL chuẩn hóa cho mục chưa hủy. ID nhập chỉ dùng đối chiếu với tín hiệu danh tính rõ ràng ở phần đầu trang Facebook; không đọc ID trong bài viết. Đối chiếu lại URL và Page trước khi bấm. Lượt cũ không ràng buộc Page không thể tiếp tục. Phiên xử lý dùng cùng khóa trình duyệt với worker đăng và updater. Trước khi bấm, đánh dấu `sending`; nếu gián đoạn sau dấu này, chuyển thành `unknown`, không tự gửi lại. Không lưu cookie, HTML hay thông tin phiên. Tab thực thi do tool mở được đóng sau khi ghi kết quả; tab chuẩn bị thành công được giữ để người dùng tự đăng.
 
 - **Hai lần chụp khác nhau.** Khi lưu lịch, sao chép văn bản và metadata ảnh đã sắp thứ tự vào lịch. Chỉ thao tác lưu/chỉnh lịch mới chụp lại. Khi tạo lượt, sao chép từ *lịch*, không đọc lại bài, và lấy tên/URL các nhóm của lịch trong cùng transaction. Trigger bảo vệ nội dung snapshot lượt và đích khỏi UPDATE.
 - **Lưu trữ thay vì xóa nhóm.** Ưu tiên lưu trữ nếu chỉ cần ẩn nhóm. Trigger từ chối lưu trữ nhóm còn thuộc lịch scheduled hoặc missed; phải sửa/hủy lịch trước. Xóa vĩnh viễn qua nghiệp vụ riêng và không xóa bản chụp lịch sử.

@@ -1,0 +1,75 @@
+name: Bản cài thử Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - id: version
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Cần phiên bản stable.' }
+          $tag = "v$version"
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne $tag) {
+            throw 'Tag không khớp phiên bản trong package.json.'
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+      - run: npm ci
+      - run: npm run dist:win
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - run: node scripts/verify-windows-release.js
+      - shell: pwsh
+        env:
+          FB_BROWSER_TEST: '1'
+          FT_SMOKE: '1'
+        run: |
+          $env:FT_PACKAGED_EXE = (Resolve-Path 'dist/windows-x64-branded/win-unpacked/Multi-Post.exe').Path
+          npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          if-no-files-found: error
+          path: |
+            dist/windows-x64-branded/Facebook-Tools-Setup-*-x64.exe
+            dist/windows-x64-branded/Facebook-Tools-Setup-*-x64.exe.blockmap
+            dist/windows-x64-branded/latest.yml
+
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: release
+      - name: Tạo bản phát hành nháp
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.build.outputs.tag }}
+        shell: bash
+        run: |
+          gh release create "$RELEASE_TAG" release/*.exe release/*.blockmap release/latest.yml \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Facebook Tools ${RELEASE_TAG#v}" --generate-notes

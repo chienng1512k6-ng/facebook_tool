@@ -5,6 +5,7 @@ function scheduler({
   emit = () => {},
   clock = Date.now,
   interval = 5000,
+  canDispatch = () => true,
 }) {
   let last = null,
     timer = null,
@@ -12,6 +13,7 @@ function scheduler({
     checking = false,
     reportedError = false;
   function deliver(id, missed = false, now = clock()) {
+    if (!canDispatch()) return null;
     const runId = queue.enqueueSchedule(id, {
       expected: missed ? "missed" : "scheduled",
       now,
@@ -25,7 +27,7 @@ function scheduler({
     return runId;
   }
   function tick(resumed = false) {
-    if (checking || suspended) return;
+    if (checking || suspended || !canDispatch()) return;
     checking = true;
     try {
       const now = clock();

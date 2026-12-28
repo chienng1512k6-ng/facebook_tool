@@ -6,9 +6,11 @@ const {Worker}=require('node:worker_threads');
 const { scheduler } = require('./scheduler');
 const { collector } = require('./chrome-group-collector');
 const { queueWorker } = require('./queue-worker');
+const { pageJoinWorker } = require('./page-join-worker');
 const { workspaceService } = require('./storage/service');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const { groupUrl } = require('./validation');
+const { appUpdates, updateEligibility, updateInterlock, windowsUpdater } = require('./app-updates');
 
 // Product metadata can change without moving existing databases or browser profiles.
 if (!app.commandLine.hasSwitch('user-data-dir')) {
@@ -33,8 +35,16 @@ let chromeCollector;
 let importSequence=0;
 const importRequests=new Map();
 let worker;
+let joinWorker, workTimer;
 let scheduleTimer;
 let startupNotice;
+let updates;
+let activeRequests = 0;
+const updateGate = updateInterlock({
+  browserLease: poster.lease,
+  blocked: () => activeRequests > 0 || !storage,
+  wake: () => worker?.kick(),
+});
 const notifiedRuns = new Map();
 function send(channel,event) {
   if(win&&!win.isDestroyed())win.webContents.send(channel,event);
@@ -69,9 +79,22 @@ function handle(channel, fn) {
     if (!win || win.isDestroyed() || event.sender !== win.webContents ||
         event.senderFrame !== win.webContents.mainFrame || !isRendererDocument(event.senderFrame.url))
       throw new Error('Nguồn IPC không hợp lệ.');
-    return fn(event, ...args);
+    if (channel.startsWith('updates:')) {
+      if (args.length) throw new Error('Yêu cầu cập nhật không hợp lệ.');
+      return fn(event);
+    }
+    if (updateGate.reserved) throw new Error('Ứng dụng đang chuẩn bị cài bản cập nhật.');
+    const result = fn(event, ...args);
+    if (!result || typeof result.then !== 'function') return result;
+    activeRequests++;
+    return result.finally(() => { activeRequests--; });
   });
 }
+
+handle('updates:read', () => updates.read());
+handle('updates:check', () => updates.check());
+handle('updates:download', () => updates.download());
+handle('updates:install', () => updates.install());
 
 function createWindow() {
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
@@ -86,10 +109,13 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
+      sandbox: true,
     },
   });
   lockInteractiveResize(win);
   win.webContents.on('will-navigate', event => event.preventDefault());
+  win.webContents.session.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
+  win.webContents.session.setPermissionCheckHandler(()=>false);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.removeMenu();
   win.loadFile(entry);
@@ -151,7 +177,7 @@ handle('images:thumbnail', async (_e,id) => {
 });
 async function importImages(_e,id,paths) {
   try { return await storage.images.add(paths,id); }
-  catch { throw new Error('Không nhập được ảnh. Kiểm tra tệp, định dạng và thư mục media.'); }
+  catch { throw new Error('Không nhập được ảnh. Chọn tối đa 100 ảnh mỗi lần (50 MiB mỗi ảnh) và kiểm tra định dạng.'); }
 }
 handle('images:drop', importImages);
 handle('images:add', (event,id,paths) => {
@@ -276,10 +302,25 @@ function queueAction(action,kick=false) {
     }
   };
 }
-handle('post:run',queueAction((q,id,accepted,mode)=>{
+handle('post:run',queueAction((q,id,accepted,mode,delay)=>{
   if (!['prepare','publish'].includes(mode)) throw new Error('Yêu cầu thiếu chế độ thực thi. Hãy mở lại ứng dụng.');
-  return q.create(id,accepted,mode);
+  return q.create(id,accepted,mode,delay);
 },true));
+handle('browser-jobs:state',()=>workspace().browserJobs.state());
+handle('browser-jobs:unblock',async()=>{
+  const jobs=workspace().browserJobs;
+  const release=poster.lease.acquire('unblock');
+  if (!release) throw new Error('Trình duyệt đang được sử dụng.');
+  try {
+    if(await poster.browserState()!=='authenticated') throw new Error('Hãy hoàn tất xác minh và kết nối lại Facebook trước.');
+    jobs.unblock();
+  } finally { release(); }
+});
+handle('page-join:list',()=>workspace().browserJobs.list());
+handle('page-join:targets',(_e,id,page)=>workspace().browserJobs.targets(id,page));
+handle('page-join:create',(_e,pageId,ids)=>workspace().browserJobs.create(pageId,ids));
+handle('page-join:probe',(_e,pageId,url)=>poster.probeGroup(pageId,url));
+handle('page-join:control',(_e,id,action)=>workspace().browserJobs.control(id,action));
 handle('queue:list',queueAction(q=>q.history.list({active:true})));
 handle('queue:detail',queueAction((q,id)=>q.history.detail(id)));
 handle('queue:target',queueAction((q,id,target)=>q.history.target(id,target)));
@@ -317,18 +358,38 @@ handle('dashboard:read',(_e,days)=>workspace().dashboard(days));
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else app.whenReady().then(() => {
+  const eligible = updateEligibility({
+    platform: process.platform, packaged: app.isPackaged, resources: process.resourcesPath,
+  });
+  updates = appUpdates({
+    updater: eligible ? windowsUpdater(require('electron-updater').NsisUpdater, app) : null,
+    version: app.getVersion(),
+    notify: state => send('updates:changed', state),
+    reserveInstall: updateGate.reserve,
+  });
+  if (eligible) app.once('will-quit', updates.onInstallerQuit);
   try {
     const dir=app.getPath('userData');
     storage=workspaceService(dir,queueEvent);
     storage.queue.recover();
+    storage.browserJobs.recover();
     worker=queueWorker(storage.queue,poster,dir,()=>queueEvent({error:true}));
     chromeCollector=collector({poster,write:(rows,source)=>importRequest('chrome-import',{rows,source}),
       notify:event=>send('chrome-groups:progress',event),wake:()=>worker.kick()});
     scheduleTimer=scheduler({schedules:storage.schedules,queue:storage.queue,kick:()=>worker.kick(),
+      canDispatch:()=>!updateGate.reserved&&!storage.browserJobs.state().blocked_reason,
       emit:event=>{if(!win)startupNotice=event;else send('schedule:changed',event);}});
     powerMonitor.on('suspend',scheduleTimer.suspend);
     powerMonitor.on('resume',scheduleTimer.resume);
     scheduleTimer.start();
+    joinWorker=pageJoinWorker(storage.browserJobs,poster,()=>queueEvent({error:true}));
+    workTimer=setInterval(()=>{
+      if (updateGate.reserved || poster.lease.owner) return;
+      // Join and post share a lease. Give a ready join the first attempt;
+      // its own persisted cooldown leaves room for other work between joins.
+      joinWorker.kick().catch(()=>queueEvent({error:true}));
+      worker.kick();
+    },1000);
   }
   catch (error) {
     storage?.close();
@@ -345,4 +406,4 @@ else app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
-app.on('will-quit',()=>{scheduleTimer?.stop();worker?.stop();chromeCollector?.stop();importer?.terminate();storage?.close();});
+app.on('will-quit',()=>{clearInterval(workTimer);scheduleTimer?.stop();worker?.stop();joinWorker?.stop();chromeCollector?.stop();importer?.terminate();storage?.close();});

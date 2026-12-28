@@ -5,12 +5,20 @@ const os = require("node:os");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { chromium, _electron } = require("playwright");
-const { submitPost } = require("../electron/publish");
+const { submitPost, postingRestricted, groupPostingRestricted } = require("../electron/publish");
 const { openWorkspace } = require("../electron/storage/connection");
 const { queueService } = require("../electron/storage/queue-service");
 const { groupDirectory } = require("../electron/storage/group-directory");
 const { saveSchedule } = require("../electron/storage/snapshots");
 const { queueWorker } = require("../electron/queue-worker");
+
+test("A group-only refusal is not reported as an account restriction",async()=>{
+  const signals = text => ({locator:()=>({evaluateAll:async()=>[{text}]})});
+  const group=signals("You can't post in this group");
+  assert.equal(await groupPostingRestricted(group),true);
+  assert.equal(await postingRestricted(group),false);
+  assert.equal(await postingRestricted(signals("You are temporarily blocked from posting")),true);
+});
 
 test("Publish through the real Electron UI and IPC survives a replaced editor in the visible dialog", {
   skip: !process.env.FB_BROWSER_TEST || !process.env.FT_SMOKE,
@@ -33,6 +41,9 @@ test("Publish through the real Electron UI and IPC survives a replaced editor in
     const launch = chromium.launchPersistentContext.bind(chromium);
     chromium.launchPersistentContext = async (profile) => {
       const browser = await launch(profile, { channel: "chrome", headless: true, serviceWorkers: "block" });
+      await browser.exposeFunction("captureFixturePublish", (values)=>{
+        globalThis.fixturePublish=values;
+      });
       await browser.route("**/*", (route) => route.fulfill({
         contentType: "text/html; charset=utf-8",
         body: `<button aria-label="Account"></button>
@@ -57,6 +68,7 @@ test("Publish through the real Electron UI and IPC survives a replaced editor in
             }
             function send() {
               window.sent++;
+              window.captureFixturePublish([window.sent,window.wrong,window.replaced]);
               document.getElementById('composer').close();
               result.textContent = 'Đã đăng bài viết.';
             }
@@ -74,6 +86,7 @@ test("Publish through the real Electron UI and IPC survives a replaced editor in
   await page.getByRole("navigation").getByRole("button", { name: "Bài viết", exact: true }).click();
   await page.getByRole("button", { name: "Mở bài chưa đặt tên", exact: true }).click();
   await page.getByRole("button", { name: "Đăng lên 1 nhóm", exact: true }).click();
+  await page.getByText(/Chưa hỗ trợ “Thêm nhóm” trong một lần gửi/).waitFor();
   await page.getByRole("button", { name: "Bắt đầu đăng lên 1 nhóm", exact: true }).click();
   await page.getByText(/1 đã bấm Đăng thành công/).first().waitFor();
   const detail = await page.evaluate(async () => {
@@ -89,9 +102,9 @@ test("Publish through the real Electron UI and IPC survives a replaced editor in
   assert.ok(detail.steps.some((row) => row.step === "wait_upload" && row.result === "skipped"));
   assert.doesNotMatch(JSON.stringify(detail.steps), /Snapshot UI|fixture-chrome/);
   assert.deepEqual(await app.evaluate(async () => {
-    const target = globalThis._publishFixture.pages().find((tab) => tab.url().endsWith("/publish-ui"));
-    return target.evaluate(() => [window.sent, window.wrong, window.replaced]);
+    return globalThis.fixturePublish;
   }), [1, 0, true]);
+  assert.equal(await app.evaluate(()=>globalThis._publishFixture.pages().some(tab=>tab.url().endsWith("/publish-ui"))),false);
 });
 
 test("Scoped submit waits for uploads but not for a result after clicking and never clicks twice",
@@ -250,7 +263,8 @@ function workspace(t) {
 
 test("Click-only completion advances the queue and is never resent after reopening", async (t) => {
   const env = workspace(t);
-  let queue = queueService(env.db, env.dir);
+  let now=Date.now()+1000;
+  let queue = queueService(env.db, env.dir, undefined, ()=>now);
   const run = queue.create(env.post, false, "publish").id;
   const calls = [];
   const poster = { browserState: async () => "authenticated",
@@ -261,9 +275,12 @@ test("Click-only completion advances the queue and is never resent after reopeni
     },
   };
   await queueWorker(queue, poster, env.dir).kick();
+  assert.equal(calls.length, 1);
+  now+=180000;
+  await queueWorker(queue, poster, env.dir).kick();
   assert.equal(calls.length, 2);
   env.reopen();
-  queue = queueService(env.db, env.dir);
+  queue = queueService(env.db, env.dir, undefined, ()=>now);
   queue.recover();
   await queueWorker(queue, poster, env.dir).kick();
   assert.equal(calls.length, 2);
@@ -289,6 +306,9 @@ test("A durable sending marker becomes unknown on restart and is not automatical
   assert.equal(queue.next(), undefined);
   assert.throws(() => queue.retry(run, [target.id]));
   queue.resume(run);
+  assert.equal(queue.next(),undefined);
+  const due=env.db.prepare("SELECT post_after FROM browser_job_state").get().post_after;
+  queue=queueService(env.db,env.dir,undefined,()=>due);
   assert.notEqual(queue.next().id, target.id);
   assert.equal(queue.history.detail(run).targets[0].attempt_count, 1);
   assert.equal(queue.confirm(run, target.id), true);

@@ -20,7 +20,8 @@ async function validateImage(file) {
   if (typeof file !== 'string' || !path.isAbsolute(file)) throw bad();
   let handle;
   try {
-    if (!(await fs.stat(file)).isFile()) throw bad();
+    const info = await fs.lstat(file);
+    if (!info.isFile() || info.size > 50 * 1024 * 1024) throw bad();
     handle = await fs.open(file, 'r');
     const header = Buffer.alloc(12);
     const { bytesRead } = await handle.read(header);

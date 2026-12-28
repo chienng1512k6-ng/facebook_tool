@@ -1,7 +1,7 @@
 const { chromium } = require('playwright');
 const { groupUrl, validateImage } = require('./validation');
 const { EventEmitter } = require('node:events');
-const { submitPost, postingRestricted } = require('./publish');
+const { submitPost, postingRestricted, groupPostingRestricted } = require('./publish');
 const { step, reasons, noTrace } = require('./execution-step');
 
 const COMPOSER_HINTS = ['Write something', "What's on your mind", 'Scrivi qualcosa', 'A cosa stai pensando', 'Bạn viết gì đi', 'Bạn đang nghĩ gì'];
@@ -99,9 +99,10 @@ function loginRedirect(url) {
   return /^https:\/\/(?:www\.|m\.)?facebook\.com\/(?:login|checkpoint|two_step_verification|challenge)(?:[/?#]|$)/i.test(url);
 }
 
-async function fillGroup(current, url, caption, images, publishing) {
+async function fillGroup(current, url, caption, images, publishing, registerTab) {
   const trace = publishing?.trace ?? noTrace;
   const page = await step(trace, 'open_tab', 'navigation_failed', () => current.newPage());
+  registerTab?.(page);
   const ensureDestination = () => {
     if (loginRedirect(page.url())) throw new Error('session_unavailable');
     let actual;
@@ -114,6 +115,7 @@ async function fillGroup(current, url, caption, images, publishing) {
   });
   try {
     if (publishing && await postingRestricted(page)) throw Error('posting_restricted');
+    if (publishing && await groupPostingRestricted(page)) throw Error('invalid_group');
     // Scope every operation to this tab; stop on a redirect or detached composer.
     const hints = new RegExp(COMPOSER_HINTS.join('|'), 'i');
     const trigger = page.getByText(hints).or(page.getByRole('button', { name: hints })).first();
@@ -165,7 +167,7 @@ async function fillGroup(current, url, caption, images, publishing) {
   }
 }
 
-async function runPost({ caption, groups, images, onProgress, mode = "prepare", beforeSubmit, timing, trace = noTrace }) {
+async function runPost({ caption, groups, images, onProgress, mode = "prepare", beforeSubmit, timing, trace = noTrace, registerTab }) {
   if (running) throw new Error('Đã có một lượt đang xử lý.');
   running = true;
   try {
@@ -190,7 +192,7 @@ async function runPost({ caption, groups, images, onProgress, mode = "prepare", 
         reason = 'fill_failed';
         onProgress({ index, state: 'filling' });
         const result = await fillGroup(current, url, caption, images,
-          mode === 'publish' ? { ...timing, beforeSubmit, trace } : null);
+          mode === 'publish' ? { ...timing, beforeSubmit, trace } : null, registerTab);
         onProgress({ index, ...result });
       } catch (error) {
         if (reasons.has(error.message)) reason=error.message;
@@ -200,4 +202,22 @@ async function runPost({ caption, groups, images, onProgress, mode = "prepare", 
   } finally { running = false; }
 }
 module.exports = { openLogin, openGroup, browserState, changes, runPost, lease,
+  async probeGroup(pageId,url) {
+    if (typeof pageId!=='string' || !/^\d{1,24}$/.test(pageId)) throw Error('Page ID không hợp lệ.');
+    const canonical=groupUrl(url);
+    if (!context) throw Error('Hãy mở phiên Chrome/Edge của ứng dụng trước.');
+    const release=lease.acquire('page-join-probe');
+    if (!release) throw Error('Trình duyệt đang được sử dụng.');
+    let tab;
+    try {
+      const [status,reason,diagnostic]=await require('./page-join-adapter').joinAsPage(
+        context,{page_id:pageId,url:canonical},()=>false,page=>{tab=page;},8000,true);
+      const result={...diagnostic,status,reason};
+      console.info('[page-join-probe]',result);
+      return result;
+    } finally {
+      await tab?.close().catch(()=>{});
+      release();
+    }
+  },
   chromePages:()=>browserChannel==='chrome'?context?.pages()??[]:[] };

@@ -17,7 +17,8 @@ function postImages(db, dir) {
     });
   }
   async function add(paths, id = current()) {
-    if (!Array.isArray(paths) || paths.some(p => typeof p !== 'string')) throw new Error('Danh sách ảnh không hợp lệ.');
+    if (!Array.isArray(paths) || paths.length>100 || paths.some(p => typeof p !== 'string'))
+      throw new Error('Danh sách ảnh không hợp lệ (tối đa 100 ảnh mỗi lần nhập).');
     writable(id);
     const assets = [];
     for (const path of paths) assets.push(await storeImage(dir,path));

@@ -7,6 +7,11 @@ function subscribe(channel, cb) {
 }
 
 contextBridge.exposeInMainWorld('api', {
+  updateState:()=>ipcRenderer.invoke('updates:read'),
+  checkUpdate:()=>ipcRenderer.invoke('updates:check'),
+  downloadUpdate:()=>ipcRenderer.invoke('updates:download'),
+  installUpdate:()=>ipcRenderer.invoke('updates:install'),
+  onUpdateChanged:cb=>subscribe('updates:changed',cb),
   addDroppedImages: (id,files) => ipcRenderer.invoke('images:drop',id,
     files.map(file=>webUtils.getPathForFile(file)).filter(Boolean)),
   loadSettings: () => ipcRenderer.invoke('settings:load'),
@@ -28,7 +33,14 @@ contextBridge.exposeInMainWorld('api', {
   pickImages: () => ipcRenderer.invoke('images:pick'),
   openGroup: (url) => ipcRenderer.invoke('browser:open-group', url),
   startLogin: () => ipcRenderer.invoke('login:start'),
-  runPost: (id,accepted,mode) => ipcRenderer.invoke('post:run', id,accepted,mode),
+  runPost: (id,accepted,mode,delay) => ipcRenderer.invoke('post:run', id,accepted,mode,delay),
+  browserJobsState:()=>ipcRenderer.invoke('browser-jobs:state'),
+  unblockBrowserJobs:()=>ipcRenderer.invoke('browser-jobs:unblock'),
+  listJoinBatches:()=>ipcRenderer.invoke('page-join:list'),
+  listJoinTargets:(id,page)=>ipcRenderer.invoke('page-join:targets',id,page),
+  createJoinBatch:(pageId,groups)=>ipcRenderer.invoke('page-join:create',pageId,groups),
+  probeJoinGroup:(pageId,url)=>ipcRenderer.invoke('page-join:probe',pageId,url),
+  controlJoinBatch:(id,action)=>ipcRenderer.invoke('page-join:control',id,action),
   archiveGroup: id => ipcRenderer.invoke('group:archive', id),
   validateGroup: url => ipcRenderer.invoke('group:validate', url),
   browserState: () => ipcRenderer.invoke('browser:get'),
