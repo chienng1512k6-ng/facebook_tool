@@ -26,7 +26,7 @@ function legacySource(dir) {
     catch (error) { if (error.code === 'ENOENT') return []; throw error; }
   });
   if (!files.length) {
-    return { kind:'fresh_install', digest:null, data:normalize({ caption:'',groups:[] },true) };
+    return { kind:'fresh_install', digest:null, data:normalize({ caption:'',groups:[],folders:[],templates:[] },true) };
   }
   const backup = fs.mkdtempSync(path.join(dir,'pre-sqlite-'));
   let bytes;
@@ -128,6 +128,14 @@ function migrateJoinPause(db) {
   db.prepare("INSERT INTO schema_migrations(version,name,applied_at,source_kind) VALUES(12,'join_pause_metadata',?,'schema')").run(Date.now());
 }
 
+function migratePublishIdentity(db) {
+  for (const table of ["runs","schedules"]) {
+    db.exec("ALTER TABLE " + table + " ADD COLUMN expected_page_id TEXT CHECK(expected_page_id IS NULL OR (length(expected_page_id) BETWEEN 1 AND 24 AND expected_page_id NOT GLOB '*[^0-9]*'))");
+  }
+  db.exec("CREATE TRIGGER immutable_run_page BEFORE UPDATE OF expected_page_id ON runs WHEN NEW.expected_page_id IS NOT OLD.expected_page_id BEGIN SELECT RAISE(ABORT,'immutable run identity'); END");
+  db.prepare("INSERT INTO schema_migrations(version,name,applied_at,source_kind) VALUES(13,'publish_identity',?,'schema')").run(Date.now());
+}
+
 function openWorkspace(dir) {
   const file = path.join(dir,'facebook-tools.db');
   const db = new DatabaseSync(file);
@@ -139,7 +147,7 @@ function openWorkspace(dir) {
       if (tables.length) {
         if (!tables.some(t => t.name==='schema_migrations')) throw new Error('Database không nhận diện được.');
         const markers = db.prepare('SELECT version,source_kind FROM schema_migrations ORDER BY version').all();
-        if (markers.length<2 || markers.length>12 || markers[0].version!==1 || markers[0].source_kind!=='schema' ||
+        if (markers.length<2 || markers.length>13 || markers[0].version!==1 || markers[0].source_kind!=='schema' ||
             markers[1].version!==2 || !['fresh_install','legacy_json'].includes(markers[1].source_kind) ||
             markers.slice(2).some((marker,i)=>marker.version!==i+3 || marker.source_kind!=='schema'))
           throw new Error('Phiên bản schema hoặc dấu chuyển dữ liệu chưa được hỗ trợ.');
@@ -153,6 +161,7 @@ function openWorkspace(dir) {
         if(markers.length<10)migrateBrowserJobs(db);
         if(markers.length<11)migrateCancelledJoins(db);
         if(markers.length<12)migrateJoinPause(db);
+        if(markers.length<13)migratePublishIdentity(db);
         verify(db);
         return;
       }
@@ -175,6 +184,7 @@ function openWorkspace(dir) {
       migrateBrowserJobs(db);
       migrateCancelledJoins(db);
       migrateJoinPause(db);
+      migratePublishIdentity(db);
       verify(db);
       mark.run(2,'initial_workspace',now,source.kind,source.digest);
     });

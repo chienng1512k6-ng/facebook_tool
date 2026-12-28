@@ -302,10 +302,26 @@ function queueAction(action,kick=false) {
     }
   };
 }
-handle('post:run',queueAction((q,id,accepted,mode,delay)=>{
+async function confirmPublishingPage() {
+  const observed = await poster.readPublishingPage(true);
+  const id = typeof observed === 'string' ? observed : observed.id;
+  const name = typeof observed === 'object' ? observed.name : null;
+  const { response } = await require('electron').dialog.showMessageBox(win, {
+    type: 'question', buttons: ['Hủy', 'Xác nhận Page'], defaultId: 0, cancelId: 0,
+    message: 'Dùng Page Facebook đã xác minh?',
+    detail: (name || 'Không đọc được tên Page') + ' · Loại: Page · ID: ' + id + '. Nếu đổi Page trước khi gửi, ứng dụng sẽ tạm dừng.',
+  });
+  if (response !== 1) throw Error('Chưa xác nhận Page đăng bài.');
+  return id;
+}
+handle('post:identity',()=>poster.readPublishingPage(true));
+handle('post:run',async (_e,id,accepted,mode,delay)=>{
   if (!['prepare','publish'].includes(mode)) throw new Error('Yêu cầu thiếu chế độ thực thi. Hãy mở lại ứng dụng.');
-  return q.create(id,accepted,mode,delay);
-},true));
+  const expectedPage = mode === 'publish' ? await confirmPublishingPage() : null;
+  const result = workspace().queue.create(id,accepted,mode,delay,expectedPage);
+  worker.kick();
+  return result;
+});
 handle('browser-jobs:state',()=>workspace().browserJobs.state());
 handle('browser-jobs:unblock',async()=>{
   const jobs=workspace().browserJobs;
@@ -347,11 +363,15 @@ function scheduleAction(action,changed=false){
 handle('schedule:startup-notice',()=>{const event=startupNotice;startupNotice=null;return event;});
 handle('schedule:list',scheduleAction(s=>s.list()));
 handle('schedule:detail',scheduleAction((s,id)=>s.detail(id)));
-handle('schedule:create',scheduleAction((s,input)=>s.save({...input,id:undefined}),true));
-handle('schedule:update',scheduleAction((s,id,input)=>{
+handle('schedule:create',async (e,input)=>{
+  const expectedPage = input?.mode === 'publish' ? await confirmPublishingPage() : null;
+  return scheduleAction(s=>s.save({...input,id:undefined,expectedPage}),true)(e);
+});
+handle('schedule:update',async (e,id,input)=>{
   if(typeof id!=='string'||!id.trim())throw new Error('ID lịch không hợp lệ.');
-  return s.save({...input,id});
-},true));
+  const expectedPage = input?.mode === 'publish' ? await confirmPublishingPage() : null;
+  return scheduleAction(s=>s.save({...input,id,expectedPage}),true)(e);
+});
 handle('schedule:cancel',scheduleAction((s,id)=>s.cancel(id),true));
 handle('schedule:prepare-missed',scheduleAction((_s,id)=>scheduleTimer.prepareMissed(id)));
 handle('dashboard:read',(_e,days)=>workspace().dashboard(days));

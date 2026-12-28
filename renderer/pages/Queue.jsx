@@ -35,6 +35,8 @@ const errors = {
   user_request: "Theo yêu cầu người dùng.",
   upload_unverified: "Không xác minh được ảnh đã tải lên đủ và nút Đăng đã sẵn sàng.",
   submit_rejected: "Facebook báo không thể đăng bài.",
+  prepared_tab_limit: "Đã mở tối đa 5 tab chuẩn bị. Xử lý và đóng bớt tab trong Chrome/Edge rồi tiếp tục nhóm chờ.",
+  publish_identity_unverified: "Page thực tế không khớp hoặc chưa xác minh được. Với lượt cũ chưa gắn Page, hãy hủy phần còn chờ và tạo lượt mới.",
   submit_unknown: "Không xác minh được kết quả sau khi bắt đầu gửi. Hãy kiểm tra Facebook trước khi thử lại.",
   posting_restricted: "Facebook báo hạn chế đăng. Lượt đã dừng; hãy kiểm tra trên Facebook.",
   destination_mismatch: "Tab không còn ở đúng nhóm đích.",
@@ -136,6 +138,16 @@ function RunDetail({ run, action, open, zone }) {
   const [selected, select] = React.useState([]);
   const [confirm, setConfirm] = React.useState(null);
   const [pending, setPending] = React.useState(false);
+  const [filter, setFilter] = React.useState("");
+  const [search, setSearch] = React.useState("");
+  const [page, setPage] = React.useState(0);
+  const [traceId, setTraceId] = React.useState(null);
+  const [showEvents, setShowEvents] = React.useState(false);
+  const filtered = run.targets.filter(t =>
+    (!filter || (filter === "attention" ? ["failed","unknown","interrupted"].includes(t.status) : t.status === filter)) &&
+    (!search || t.name_snapshot.toLocaleLowerCase("vi").includes(search.trim().toLocaleLowerCase("vi"))));
+  const lastPage = Math.max(0, Math.ceil(filtered.length / 50) - 1);
+  const currentPage = Math.min(page,lastPage);
   const hasQueued = run.targets.some((t) => t.status === "queued");
   const retryable = run.targets.filter((t) =>
     ["failed", "interrupted", "unknown"].includes(t.status),
@@ -175,7 +187,7 @@ function RunDetail({ run, action, open, zone }) {
       <Summary targets={run.targets} />
       <p>{run.mode === "publish" ? "Chế độ: Đăng lên Facebook" : "Chế độ: Chỉ chuẩn bị"}</p>
       {run.status === "paused" && errors[last?.reason_code] && (
-          <p role="status">{errors[last.reason_code]}</p>
+          <p role="status">{errors[run.steps?.at(-1)?.reason] || errors[last.reason_code]}</p>
         )}
       <div className="actions">
         {["queued", "running"].includes(run.status) && (
@@ -203,7 +215,20 @@ function RunDetail({ run, action, open, zone }) {
           <img key={i} src={image.preview} alt={image.name} />
         ))}
       </div>
-      {run.targets.map((t) => {
+      {run.mode === "publish" && <p>{run.expected_page_id ? `Danh tính đã chốt: Page · ${run.expected_page_id}` : "Lượt cũ chưa gắn Page. Hủy nhóm còn chờ và tạo lượt mới từ bài viết; kết quả cũ vẫn giữ nguyên."}</p>}
+      <div className="toolbar">
+        <Search label="Tìm nhóm trong lượt" value={search} onChange={value => {setSearch(value); setPage(0);}} />
+        <select aria-label="Trạng thái đích" value={filter} onChange={e => {setFilter(e.target.value); setPage(0);}}>
+          <option value="">Tất cả nhóm</option>
+          <option value="attention">Cần xử lý</option>
+          {[...new Set(run.targets.map(t=>t.status))].map(status => <option key={status} value={status}>Lọc: {labels[status]}</option>)}
+        </select>
+        <span role="status">{filtered.length} nhóm · Trang {currentPage + 1}/{lastPage + 1}</span>
+        <Button disabled={currentPage===0} onClick={()=>setPage(currentPage-1)}>Trang trước</Button>
+        <Button disabled={currentPage===lastPage} onClick={()=>setPage(currentPage+1)}>Trang sau</Button>
+      </div>
+      {!filtered.length && <Empty title="Không có nhóm phù hợp" />}
+      {filtered.slice(currentPage * 50, currentPage * 50 + 50).map((t) => {
         const traces = targetSteps.get(t.id) ?? [];
         const current = traces.at(-1);
         const clickStarted = traces.some((row) => row.attempt === t.attempt_count && row.step === "click");
@@ -238,10 +263,10 @@ function RunDetail({ run, action, open, zone }) {
             {current?.result === "waiting" && ["queued","running","sending"].includes(t.status) &&
               <small role="status">Đang chờ: {steps[current.step]}</small>}
             {run.mode === "publish" && traces.length > 0 && (
-              <details>
+              <details onToggle={e => {if(e.currentTarget.open) setTraceId(t.id);}} open={traceId===t.id}>
                 <summary>Chẩn đoán gửi · {clickStarted ? "Đã bắt đầu gọi click" : "Chưa ghi nhận gọi click"}</summary>
                 <small>Lượt: {run.id} · Đích: {t.id}</small>
-                {traces.map((row) => (
+                {traceId===t.id && traces.map((row) => (
                   <div key={row.id}>
                     <small>{localTimestamp(row.occurred_at, zone, true)} · Lần {row.attempt} · {steps[row.step] || row.step}
                       {" — "}{stepResults[row.result]}{row.reason ? `: ${errors[row.reason] || row.reason}` : ""}</small>
@@ -275,9 +300,10 @@ function RunDetail({ run, action, open, zone }) {
         Việc xác nhận do người dùng thực hiện, không xác nhận Facebook đã duyệt
         hoặc xuất bản bài.
       </p>
-      <details>
+      <details onToggle={e=>setShowEvents(e.currentTarget.open)}>
         <summary>Nhật ký sự kiện ({run.events.length})</summary>
-        {run.events.map((e) => (
+        {showEvents && <small>Hiển thị tối đa 100 sự kiện gần đây.</small>}
+        {showEvents && run.events.slice(-100).map((e) => (
           <div className="listrow" key={e.id}>
             <span>{localTimestamp(e.occurred_at, zone)}</span>
             <span>
@@ -351,17 +377,14 @@ export function QueuePage({ page, runId, setRunId, data, notify, open }) {
     [status, setStatus] = React.useState("");
   const [from, setFrom] = React.useState(""),
     [to, setTo] = React.useState("");
-  React.useEffect(
-    () =>
-      window.api.onQueueChanged((event) => {
-        if (event.error)
-          setError(
-            "Worker không thể ghi kết quả. Kiểm tra hàng đợi trước khi tiếp tục.",
-          );
-        update();
-      }),
-    [],
-  );
+  React.useEffect(() => {
+    let timer;
+    const unsubscribe = window.api.onQueueChanged(event => {
+      if (event.error) setError("Worker không thể ghi kết quả. Kiểm tra hàng đợi trước khi tiếp tục.");
+      if (!timer) timer = setTimeout(() => {timer = null; update();}, 450);
+    });
+    return () => {clearTimeout(timer); unsubscribe();};
+  }, []);
   React.useEffect(() => {
     let valid = true;
     const zone = data.timezone;
@@ -439,6 +462,9 @@ export function QueuePage({ page, runId, setRunId, data, notify, open }) {
           </Button>
         </p>
       )}
+      {selected && (detail?.id === selected ? (
+        <RunDetail key={selected} run={detail} action={action} open={open} zone={data.timezone} />
+      ) : <p role="status">Đang tải chi tiết…</p>)}
       <Panel
         title={history ? "Các lượt đã ghi nhận" : "Các lượt chưa hoàn tất"}
       >
@@ -502,18 +528,7 @@ export function QueuePage({ page, runId, setRunId, data, notify, open }) {
           ))
         )}
       </Panel>
-      {selected &&
-        (detail?.id === selected ? (
-          <RunDetail
-            key={selected}
-            run={detail}
-            action={action}
-            open={open}
-            zone={data.timezone}
-          />
-        ) : (
-          <p role="status">Đang tải chi tiết…</p>
-        ))}
+
     </>
   );
 }

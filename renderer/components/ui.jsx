@@ -82,7 +82,7 @@ export function Empty({ icon = "folder", title, children }) {
     </div>
   );
 }
-export function Modal({ title, close, children }) {
+export function Modal({ title, close, children, footer, className }) {
   const ref = React.useRef(null);
   React.useEffect(() => {
     const d = ref.current;
@@ -92,6 +92,7 @@ export function Modal({ title, close, children }) {
   return (
     <dialog
       ref={ref}
+      className={className}
       onCancel={(e) => {
         e.preventDefault();
         close();
@@ -103,6 +104,7 @@ export function Modal({ title, close, children }) {
         <Button aria-label="Đóng" icon="x" onClick={close} />
       </div>
       {children}
+      {footer && <footer className="dialog-footer actions">{footer}</footer>}
     </dialog>
   );
 }

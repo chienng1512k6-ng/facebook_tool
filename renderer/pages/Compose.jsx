@@ -113,6 +113,15 @@ export function Compose({
   const [preview, setPreview] = React.useState(false);
   const [picker, setPicker] = React.useState(false);
   const [publish, setPublish] = React.useState(false);
+  const [identity, setIdentity] = React.useState(null);
+  const [readingIdentity, setReadingIdentity] = React.useState(false);
+  async function readIdentity() {
+    setIdentity(null);
+    setReadingIdentity(true);
+    try { setIdentity(await window.api.publishingIdentity()); }
+    catch { /* The Main confirmation will re-read the identity before queuing. */ }
+    finally { setReadingIdentity(false); }
+  }
   const [postDelay,setPostDelay] = React.useState(180);
   React.useEffect(()=>{
     let live=true;
@@ -131,13 +140,6 @@ export function Compose({
         detail="Soạn nội dung và chuẩn bị bài cho từng nhóm."
       >
         <Button onClick={() => go("compose")}>Về danh sách</Button>
-        <Button
-          icon="calendar"
-          onClick={beginSchedule}
-          disabled={!post.body.trim()}
-        >
-          Lên lịch đăng
-        </Button>
         <Button icon="file" onClick={() => setPreview(true)}>
           Xem trước
         </Button>
@@ -219,14 +221,16 @@ export function Compose({
               {g.label}
             </div>
           ))}
-          {selected.length > 8 && <p>Và {selected.length - 8} nhóm khác</p>}
+          {selected.length > 8 && <Button onClick={() => setPicker(true)}>Xem toàn bộ {selected.length} nhóm đã chọn</Button>}
           {!data.groupCount && (
             <p>
               Chưa có nhóm.{" "}
               <Button onClick={() => go("groups")}>Quản lý nhóm</Button>
             </p>
           )}
-          <hr />
+        </Panel>
+      </div>
+      <footer className="compose-actions actions" aria-label="Hành động bài viết">
           <p>
             “Chỉ chuẩn bị” điền bài để bạn tự đăng. “Đăng” gửi bài lên các nhóm đã chọn.
           </p>
@@ -248,17 +252,24 @@ export function Compose({
             Chỉ chuẩn bị
           </Button>
           <Button disabled={busy || !post.body.trim() || !selected.length || conn !== "authenticated"}
-            onClick={() => setPublish(true)}>
+            onClick={() => { setPublish(true); readIdentity(); }}>
             Đăng lên {selected.length} nhóm
           </Button>
-        </Panel>
-      </div>
+          <Button icon="calendar" onClick={beginSchedule} disabled={busy || !post.body.trim()}>Lên lịch đăng</Button>
+      </footer>
       {publish && (
         <Modal title={`Đăng lên ${selected.length} nhóm?`} close={() => setPublish(false)}>
           <p>Ứng dụng sẽ bấm Đăng trên Facebook cho các nhóm đã chọn, không hỏi lại từng nhóm.</p>
+          <p><strong>{post.title || "Bài chưa đặt tên"}</strong> · {photos.length} ảnh · {selected.length} nhóm</p>
+          <p className="bodytext">{post.body.slice(0, 220)}{post.body.length > 220 ? "…" : ""}</p>
+          <p role="status">{readingIdentity ? "Đang đọc danh tính…" : identity ?
+            `${identity.name || "Không đọc được tên"} · ${identity.type} · ID ${identity.id}` :
+            "Chưa xác minh được Page. Hãy chuyển sang Page trong Chrome/Edge do ứng dụng mở."}</p>
+          {!identity && <Button disabled={readingIdentity} onClick={readIdentity}>Đọc lại Page</Button>}
+          <p>Chỉ chế độ Đăng tự động cần Page đã xác minh. Với hồ sơ cá nhân, dùng Chỉ chuẩn bị rồi tự đăng.</p>
           <WorkDelay value={postDelay} onChange={setPostDelay} />
           <p>Đăng từng nhóm. Chưa hỗ trợ “Thêm nhóm” trong một lần gửi vì chưa xác minh được giao diện và kết quả riêng từng nhóm.</p>
-          <Button primary disabled={busy||!validDelay(postDelay)} onClick={() => {
+          <Button primary disabled={busy||readingIdentity||!validDelay(postDelay)} onClick={() => {
             setPublish(false);
             start(null, "publish", postDelay);
           }}>Bắt đầu đăng lên {selected.length} nhóm</Button>

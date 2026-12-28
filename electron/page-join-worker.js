@@ -29,6 +29,7 @@ function pageJoinWorker(jobs, poster, onError = () => {}) {
         // Keep the durable pre-click marker if writing the outcome failed.
         if (!stopped) {
           jobs.control(job.batch_id,"pause","execution_error");
+          jobs.failClaim(job);
           onError();
         }
       } finally {

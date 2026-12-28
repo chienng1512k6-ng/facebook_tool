@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('api', {
   pickImages: () => ipcRenderer.invoke('images:pick'),
   openGroup: (url) => ipcRenderer.invoke('browser:open-group', url),
   startLogin: () => ipcRenderer.invoke('login:start'),
+  publishingIdentity: () => ipcRenderer.invoke('post:identity'),
   runPost: (id,accepted,mode,delay) => ipcRenderer.invoke('post:run', id,accepted,mode,delay),
   browserJobsState:()=>ipcRenderer.invoke('browser-jobs:state'),
   unblockBrowserJobs:()=>ipcRenderer.invoke('browser-jobs:unblock'),

@@ -14,7 +14,7 @@
 
 ## SQLite và migration
 
-[DDL gốc](../electron/storage/schema.sql) và [các migration trong connection.js](../electron/storage/connection.js) là nguồn chính xác cho kiểu cột, giá trị mặc định, chỉ mục, CHECK, trigger và khóa ngoại. Phiên bản hiện tại là 12, gồm 19 bảng. Tất cả bảng đều STRICT; thời điểm là INTEGER UTC epoch milliseconds. ID nghiệp vụ TEXT ổn định; không sử dụng vị trí trong mảng hay tên làm khóa. Giữ một tài khoản cục bộ duy nhất. Không lưu dữ liệu xác thực.
+[DDL gốc](../electron/storage/schema.sql) và [các migration trong connection.js](../electron/storage/connection.js) là nguồn chính xác cho kiểu cột, giá trị mặc định, chỉ mục, CHECK, trigger và khóa ngoại. Phiên bản hiện tại là 13, gồm 19 bảng. Tất cả bảng đều STRICT; thời điểm là INTEGER UTC epoch milliseconds. ID nghiệp vụ TEXT ổn định; không sử dụng vị trí trong mảng hay tên làm khóa. Giữ một tài khoản cục bộ duy nhất. Không lưu dữ liệu xác thực.
 
 | Bảng | Khóa và trách nhiệm |
 |---|---|
@@ -57,7 +57,7 @@ erDiagram
   run_targets o|--o{ activity_logs : "ghi nhật ký"
 ```
 
-Dấu 1 đại diện schema ban đầu; dấu 2 ghi cách khởi tạo dữ liệu (legacy_json hoặc fresh_install), không phải một lần nhập mỗi khi mở. Các dấu 3–9 lần lượt là post_groups, chrome_joined_groups, publish, execution_steps, reconcile, submit_clicked và detachable_posts. Dấu 10 mở rộng hàng đợi trình duyệt, dấu 11 giữ lịch sử hủy và dấu 12 ghi thông tin dừng.
+Dấu 1 đại diện schema ban đầu; dấu 2 ghi cách khởi tạo dữ liệu (legacy_json hoặc fresh_install), không phải một lần nhập mỗi khi mở. Các dấu 3–9 lần lượt là post_groups, chrome_joined_groups, publish, execution_steps, reconcile, submit_clicked và detachable_posts. Dấu 10 mở rộng hàng đợi trình duyệt, dấu 11 giữ lịch sử hủy và dấu 12 ghi thông tin dừng. Dấu 13 bổ sung `expected_page_id` cho lịch và lượt đăng; dữ liệu cũ giữ NULL.
 
 Kiểm tra trên bản sao ở chế độ chỉ đọc, ví dụ bằng sqlite3 nếu đã cài:
 
@@ -67,7 +67,7 @@ PRAGMA foreign_key_check;
 SELECT version,name,source_kind FROM schema_migrations ORDER BY version;
 ```
 
-Kết quả mong đợi: integrity_check trả ok, foreign_key_check không có dòng lỗi, phiên bản lớn nhất là 12.
+Kết quả mong đợi: integrity_check trả ok, foreign_key_check không có dòng lỗi, phiên bản lớn nhất là 13.
 
 ## Quy tắc lưu trữ chung
 
@@ -106,7 +106,7 @@ stateDiagram-v2
   queued --> cancelled: Hủy nhóm chưa chạy
   running --> prepared: Điền xong ở chế độ chỉ chuẩn bị
   running --> sending: Ghi dấu trước khi gọi click
-  sending --> submit_clicked: Click hoàn tất
+  sending --> submit_clicked: Có tín hiệu kết thúc sau click
   sending --> unknown: Click lỗi hoặc gián đoạn
   unknown --> confirmed_posted: Người dùng đã đối soát
   unknown --> queued: Người dùng đã kiểm tra và chủ động thử lại
@@ -185,7 +185,7 @@ Collector giữ quyền trình duyệt độc quyền, không giành quyền khi
 
 Migration 5 bổ sung `mode` cho lịch và lượt. Giá trị mặc định `prepare` bảo toàn quyền của mọi lịch/lượt cũ. Lịch đặt rõ `publish` chuyển chế độ cùng snapshot vào lượt khi đến hạn; lịch bị lỡ không tự chạy bù. Bản chụp và chế độ của lượt đã tạo không đổi.
 
-Với lượt đăng, Worker ghi `sending` và `submitted_at` trong transaction **trước** thao tác click. Nếu click hoàn tất, Worker ghi `submit_clicked` (Đã bấm Đăng thành công) rồi chuyển đích; không xác minh xuất bản và không chờ toast, bài mới hay permalink. Nếu click báo lỗi hoặc ứng dụng tắt khi đích còn `sending`, kết quả là `unknown`, không tự gửi lại. Migration 8 bổ sung submit_clicked và giữ nguyên kết quả lịch sử, bao gồm published, pending_review và unknown cũ. Luồng hiện tại không tự tạo kết quả published hoặc pending_review sau click. Các đích đã click không được đưa lại vào hàng đợi.
+Với lượt đăng, Worker ghi `sending` và `submitted_at` trong transaction **trước** thao tác click. Worker đối chiếu Page đã chốt ngay trước submit. Sau click, adapter chờ thông báo kết quả mới và hộp thoại đóng đối với tín hiệu thành công/chờ duyệt. Chỉ sau đó Worker mới ghi kết quả và đóng tab. Nếu hết thời gian mà chưa đủ bằng chứng, kết quả là `unknown`, tạm dừng lượt và giữ tab để kiểm tra. Nếu click báo lỗi hoặc ứng dụng tắt khi đích còn `sending`, kết quả là `unknown`, không tự gửi lại. Khi ghi lỗi gia nhập, `checking` là trước click và được kết thúc bằng lỗi; `sending` có thể đã gửi nên chuyển `unknown`. Migration 8 bổ sung submit_clicked và giữ nguyên kết quả lịch sử, bao gồm published, pending_review và unknown cũ. Luồng hiện tại có thể ghi `pending_review` nếu có tín hiệu rõ ràng; không ghi `published` chỉ dựa vào click. Các đích đã click không được đưa lại vào hàng đợi.
 
 Luồng đăng chuyển các tệp từ snapshot vào trình soạn, không xác minh số lượng ảnh trước khi đăng và không yêu cầu tín hiệu tải xong. Nếu thao tác chuyển tệp thất bại, giao diện báo lỗi tải, hoặc tín hiệu đang tải không hết trong thời hạn chờ, ứng dụng không bấm Đăng. Nếu không có tín hiệu đang tải hoặc lỗi rõ ràng, ứng dụng kiểm tra lại nhóm, nội dung và nút Đăng trước khi gửi. Nút Đăng khả dụng không phải bằng chứng số ảnh đã tải lên. Chế độ chỉ chuẩn bị không tự gửi bài.
 Migration 6 lưu nhật ký từng bước theo lượt, đích và số lần thử. Trong Hàng đợi/Lịch sử, mở **Chẩn đoán gửi** của đích để xem chế độ mà Worker đọc, nhánh adapter, bước chờ, lý do dừng và dấu đã bắt đầu gọi click. Cấu trúc chẩn đoán chỉ giữ role/quy tắc nhãn, số phần tử, trạng thái hiển thị/khả dụng hoặc số ảnh và tín hiệu tải; không giữ HTML, nội dung bài, đường dẫn ảnh hay thông tin phiên đăng nhập. Nhấn Đăng khi có lượt Chỉ chuẩn bị đang hoạt động không đổi quyền của lượt cũ: ứng dụng báo xung đột và mở lượt hiện có.

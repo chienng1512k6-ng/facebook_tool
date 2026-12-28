@@ -7,7 +7,7 @@ const pendingLabel = /^(?:Cancel request|Hủy yêu cầu|Request sent|Đã gử
 const joinedLabel = /^(?:Joined|Đã tham gia|Leave group|Rời nhóm)$/iu;
 const unsupported = /^(?:Pages can.t join this group|Trang không thể tham gia nhóm này)[.!]?$/iu;
 
-async function activePageId(page) {
+async function activePageId(page, describe = false) {
   // Only an explicit active-Page affordance in the site header counts.
   const link = page.getByRole("banner").getByRole("navigation").getByRole("link",{
     name:/^(?:Acting as Page|Đang hoạt động với tư cách Trang)$/iu,
@@ -20,7 +20,10 @@ async function activePageId(page) {
       || url.username || url.password) return null;
   const id=url.pathname==="/profile.php" && url.searchParams.getAll("id").length===1
     ? url.searchParams.get("id") : url.pathname.replace(/^\/|\/$/g,"");
-  return /^\d{1,24}$/.test(id) ? id : null;
+  if (!/^\d{1,24}$/.test(id)) return null;
+  if (!describe) return id;
+  const name = (await link.getAttribute("title",{timeout:500}))?.trim().slice(0,150) || null;
+  return {id, type:"Page", name};
 }
 
 async function restricted(page) {
@@ -130,15 +133,15 @@ async function joinAsPage(context, job, beforeClick, registerTab, wait = 8000, r
     do {
       const changedAfter = await verify();
       if (changedAfter) return result("unknown",changedAfter);
-      const result = await membership();
-      if (result==="ambiguous") return ["unknown","controls_unverified"];
-      if (result) return [result,null];
+      const observed = await membership();
+      if (observed==="ambiguous") return ["unknown","controls_unverified"];
+      if (observed) return [observed,null];
       if (await main.getByText(unsupported,{exact:true}).count()) return ["unsupported","page_not_supported"];
       if (await page.getByRole("dialog").count()) return ["manual","form_requires_user"];
       if (Date.now() < deadline) await delay(250);
     } while (Date.now()<deadline);
     return result("unknown","no_membership_signal");
-  } catch {
+  } catch (error) {
     const blocked = await restricted(page).catch(()=>null);
     return result(attempted ? "unknown" : "failed",blocked ?? (attempted ? "click_uncertain" :
       error?.name === "TimeoutError" ? "page_not_ready" : "navigation_failed"));
@@ -146,4 +149,4 @@ async function joinAsPage(context, job, beforeClick, registerTab, wait = 8000, r
     await button?.dispose().catch(()=>{});
   }
 }
-module.exports = { joinAsPage };
+module.exports = { joinAsPage, activePageId };

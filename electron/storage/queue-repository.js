@@ -41,7 +41,7 @@ function queueRepository(db,clock=Date.now) {
     ).run(runId, target, event, actor, reason, at);
   }
 
-  function create(postId, acceptExcluded, mode, delay) {
+  function create(postId, acceptExcluded, mode, delay, expectedPage = null) {
     const postDelay = require("./browser-jobs").delaySeconds(delay ?? db.prepare("SELECT post_default FROM browser_job_state WHERE id=1").get().post_default);
     const post = db.prepare("SELECT * FROM posts WHERE id=?").get(postId);
     if (!post || post.status !== "draft" || !post.body.trim())
@@ -80,8 +80,8 @@ function queueRepository(db,clock=Date.now) {
       )
       .all(postId);
     db.prepare(
-      "INSERT INTO runs(id,source_post_id,title_snapshot,body_snapshot,images_snapshot_json,created_at,mode,post_delay) VALUES(?,?,?,?,?,?,?,?)",
-    ).run(id, postId, post.title, post.body, JSON.stringify(images), now, mode, postDelay);
+      "INSERT INTO runs(id,source_post_id,title_snapshot,body_snapshot,images_snapshot_json,created_at,mode,post_delay,expected_page_id) VALUES(?,?,?,?,?,?,?,?,?)",
+    ).run(id, postId, post.title, post.body, JSON.stringify(images), now, mode, postDelay, expectedPage);
     if (mode === "publish") db.prepare("UPDATE browser_job_state SET post_default=? WHERE id=1").run(postDelay);
     const add = db.prepare(
       "INSERT INTO run_targets(id,run_id,group_id,name_snapshot,url_snapshot,position) VALUES(?,?,?,?,?,?)",

@@ -28,7 +28,8 @@ test("Migrate schema 9, preserve existing records, snapshot interval and share c
   ws.close();
   let db=openWorkspace(dir);
   const legacySchedule=saveSchedule(db,{postId:b,groupIds:[id],dueAt:Date.now()+60000});
-  db.exec(`DROP TRIGGER immutable_run_post_delay;
+  db.exec(`DROP TRIGGER immutable_run_post_delay; DROP TRIGGER immutable_run_page;
+    ALTER TABLE runs DROP COLUMN expected_page_id; ALTER TABLE schedules DROP COLUMN expected_page_id;
     ALTER TABLE runs DROP COLUMN post_delay; ALTER TABLE schedules DROP COLUMN post_delay;
     DROP TABLE page_join_targets; DROP TABLE page_join_batches; DROP TABLE browser_job_state;
     DELETE FROM schema_migrations WHERE version>=10`);
@@ -37,11 +38,13 @@ test("Migrate schema 9, preserve existing records, snapshot interval and share c
   let now=Date.now()+500;
   let queue=queueService(db,dir,()=>{},()=>now);
   try {
-    assert.equal(db.prepare("SELECT max(version) v FROM schema_migrations").get().v,12);
+    assert.equal(db.prepare("SELECT max(version) v FROM schema_migrations").get().v,13);
     assert.equal(db.prepare("SELECT post_delay FROM schedules WHERE id=?").get(legacySchedule).post_delay,180);
     const one=queue.create(a,false,"publish",60);
-    const timed=saveSchedule(db,{postId:b,groupIds:[id],dueAt:now+60000,mode:"publish",postDelay:300});
+    const timed=saveSchedule(db,{postId:b,groupIds:[id],dueAt:now+60000,mode:"publish",postDelay:300,expectedPage:"123"});
     const two=snapshotRun(db,timed,undefined,{now:now+1});
+    assert.equal(db.prepare("SELECT expected_page_id FROM runs WHERE id=?").get(two).expected_page_id,"123");
+    assert.throws(()=>db.prepare("UPDATE runs SET expected_page_id=? WHERE id=?").run("999",two),/immutable/);
     assert.equal(queue.run(two).post_delay,300);
     assert.equal(queue.run(one.id).post_delay,60);
     const task=queue.next();
@@ -124,6 +127,29 @@ test("3500 targets, Page isolation, deduplication and unknown-send recovery", t=
     assert.equal(jobs.targets(a.id,0)[1].status,"cancelled");
     assert.equal(jobs.create("123",[ids[1]]).added,0);
   }finally{db.close();}
+});
+
+test("Join adapter exceptions settle checking and sending without automatic retries", async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"ft-join-failure-"));
+  const ws=workspaceService(dir);
+  t.after(()=>{ ws.close(); fs.rmSync(dir,{recursive:true,force:true,maxRetries:5}); });
+  const groups=[301,302].map(id=>ws.directory.upsert({label:"Fixture "+id,url:"https://facebook.com/groups/"+id,folder:""}));
+  const lease=browserLease();
+  for (const [index, clicked] of [false,true].entries()) {
+    const {id}=ws.browserJobs.create("123",[groups[index]]);
+    const worker=pageJoinWorker(ws.browserJobs,{
+      lease,browserState:async()=>"authenticated",
+      joinAsPage:async(_job,beforeClick)=>{
+        if (clicked) assert.equal(beforeClick(),true);
+        throw Error("fixture adapter failure");
+      },
+    });
+    await worker.kick();
+    assert.equal(ws.browserJobs.targets(id,0)[0].status,clicked?"unknown":"failed");
+    assert.equal(lease.owner,null);
+  }
+  ws.browserJobs.recover();
+  assert.equal(ws.browserJobs.next(),undefined);
 });
 
 test("Join worker shares updater lease, commits before closing only its tab and blocks account",async t=>{

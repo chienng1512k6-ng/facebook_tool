@@ -238,6 +238,8 @@ test("Abort, read error and repeat preserve committed batches without modifying 
     url: "https://facebook.com/groups/123",
     folder: "",
   });
+  assert.equal(dir.page({}).rows.find(g => g.id === old).enabled, false);
+  dir.batch({kind:'default',ids:[old],value:true});
   let rounds = 0;
   const input = [
     { name: "Tên khác", url: "https://m.facebook.com/groups/123/?ref=x" },

@@ -109,11 +109,17 @@ async function fillGroup(current, url, caption, images, publishing, registerTab)
     try { actual = groupUrl(page.url()); } catch {}
     if (actual !== url) throw new Error('destination_mismatch');
   };
+  const verifyIdentity = async () => {
+    const actual = await require('./page-join-adapter').activePageId(page).catch(() => null);
+    if (!publishing.expectedPage || actual !== publishing.expectedPage)
+      throw Error('publish_identity_unverified');
+  };
   await step(trace, 'verify_group', 'navigation_failed', async () => {
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
     ensureDestination();
   });
   try {
+    if (publishing) await step(trace, 'verify_identity', 'publish_identity_unverified', verifyIdentity);
     if (publishing && await postingRestricted(page)) throw Error('posting_restricted');
     if (publishing && await groupPostingRestricted(page)) throw Error('invalid_group');
     // Scope every operation to this tab; stop on a redirect or detached composer.
@@ -157,7 +163,7 @@ async function fillGroup(current, url, caption, images, publishing, registerTab)
     if (publishing) {
       return submitPost({
         page, dialog, caption, images, destination: url,
-        verifyDestination: ensureDestination, ...publishing,
+        verifyDestination: ensureDestination, ...publishing, verifyIdentity,
       });
     }
     return { state: 'ready' };
@@ -167,7 +173,7 @@ async function fillGroup(current, url, caption, images, publishing, registerTab)
   }
 }
 
-async function runPost({ caption, groups, images, onProgress, mode = "prepare", beforeSubmit, timing, trace = noTrace, registerTab }) {
+async function runPost({ expectedPage, caption, groups, images, onProgress, mode = "prepare", beforeSubmit, timing, trace = noTrace, registerTab }) {
   if (running) throw new Error('Đã có một lượt đang xử lý.');
   running = true;
   try {
@@ -192,7 +198,7 @@ async function runPost({ caption, groups, images, onProgress, mode = "prepare", 
         reason = 'fill_failed';
         onProgress({ index, state: 'filling' });
         const result = await fillGroup(current, url, caption, images,
-          mode === 'publish' ? { ...timing, beforeSubmit, trace } : null, registerTab);
+          mode === 'publish' ? { ...timing, beforeSubmit, trace, expectedPage } : null, registerTab);
         onProgress({ index, ...result });
       } catch (error) {
         if (reasons.has(error.message)) reason=error.message;
@@ -202,6 +208,24 @@ async function runPost({ caption, groups, images, onProgress, mode = "prepare", 
   } finally { running = false; }
 }
 module.exports = { openLogin, openGroup, browserState, changes, runPost, lease,
+  joinAsPage(job, beforeClick, registerTab) {
+    return require('./page-join-adapter').joinAsPage(context, job, beforeClick, registerTab);
+  },
+  async readPublishingPage(describe = false) {
+    const release = lease.acquire('publish-identity');
+    if (!release) throw Error('Trình duyệt đang được sử dụng.');
+    try {
+      const ids = new Map();
+      for (const page of context?.pages() ?? []) {
+        if (!/^https:\/\/(?:www\.|m\.)?facebook\.com\//i.test(page.url())) continue;
+        const id = await require('./page-join-adapter').activePageId(page, true).catch(() => null);
+        if (id) ids.set(id.id,id);
+      }
+      if (ids.size !== 1) throw Error('Không xác minh được một Page đang hoạt động trong trình duyệt của ứng dụng.');
+      const identity = ids.values().next().value;
+      return describe ? identity : identity.id;
+    } finally { release(); }
+  },
   async probeGroup(pageId,url) {
     if (typeof pageId!=='string' || !/^\d{1,24}$/.test(pageId)) throw Error('Page ID không hợp lệ.');
     const canonical=groupUrl(url);

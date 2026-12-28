@@ -116,7 +116,7 @@ export function Groups({
     <>
       <Intro
         title="Nhóm Facebook"
-        detail="Lựa chọn mặc định được sao chép vào bài mới, không thay đổi các bài đã tạo."
+        detail="Thêm nhóm không chọn làm đích đăng. Checkbox thao tác lô khác với lựa chọn mặc định cho bài mới."
       >
         <Button primary icon="link" onClick={() => setDialog("chrome")}>
           Lấy nhóm từ Chrome
@@ -144,7 +144,9 @@ export function Groups({
           Danh mục
         </Button>
         </MoreActions>
+        <Button onClick={()=>setDialog(dialog==="page-join" ? null : "page-join")}>Gia nhập nhóm bằng Page</Button>
       </Intro>
+      {dialog==="page-join" && <PageJoinDialog folders={data.folders} close={()=>setDialog(null)} notify={notify}/>}
       <Panel
         title={
           archived
@@ -187,8 +189,7 @@ export function Groups({
           folders={data.folders}
           label={archived ? "Tìm nhóm đã lưu trữ" : "Tìm tên hoặc URL nhóm"}
         />
-      <Button onClick={()=>setDialog("page-join")}>Gia nhập nhóm bằng Page</Button>
-      {dialog==="page-join" && <PageJoinDialog folders={data.folders} close={()=>setDialog(null)} notify={notify}/>}
+
         {
           <div className="toolbar selection-bar">
             {selected.size > 0 && <>

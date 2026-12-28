@@ -33,7 +33,7 @@ test("Post and group deletion detach historical FKs but preserve content, snapsh
   const { storage, db, directory } = fixture(t);
   const group = add(directory, 1);
   const post = storage.posts.create();
-  storage.posts.save(post, { title: "Bài gốc", body: "Bản chụp" });
+  storage.posts.save(post, { title: "Bài gốc", body: "Bản chụp", groupIds:[group] });
   const [image] = await storage.images.add(
     [path.resolve("icon.svg.png")],
     post,
@@ -106,6 +106,7 @@ test("Permanent deletion respects schedules and active targets; partial batch re
 
 test("Category and template deletion set FKs to null, and unexpected write error rolls back whole batch", (t) => {
   const { storage, db, directory } = fixture(t);
+  storage.saveLibrary({...storage.load(),folders:[{id:"fixture",name:"Danh mục thử"}],templates:[{id:"fixture-template",name:"Mẫu thử",body:"Nội dung thử"}]});
   const folder = storage.load().folders[0].id,
     template = storage.load().templates[0];
   const group = add(directory, 1, folder);

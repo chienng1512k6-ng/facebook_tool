@@ -156,7 +156,7 @@ test("Packaged Windows app upgrades a schema 8 fixture and preserves terminal hi
   } finally { await app.close(); }
   const upgraded = new DatabaseSync(dbPath,{readOnly:true});
   try {
-    assert.equal(upgraded.prepare("SELECT max(version) v FROM schema_migrations").get().v,12);
+    assert.equal(upgraded.prepare("SELECT max(version) v FROM schema_migrations").get().v,13);
     assert.deepEqual(upgraded.prepare("PRAGMA foreign_key_check").all(),[]);
     assert.equal(upgraded.prepare("PRAGMA integrity_check").get().integrity_check,"ok");
   } finally { upgraded.close(); }

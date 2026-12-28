@@ -69,6 +69,7 @@ function scheduleService(db, dir, clock = Date.now) {
       body,
       refreshImages = false,
       mode,
+      expectedPage,
       postDelay,
     } = input;
     const prior = id === undefined ? null : get(id);
@@ -94,6 +95,7 @@ function scheduleService(db, dir, clock = Date.now) {
         body: prior ? body : undefined,
         refreshImages,
         mode,
+        expectedPage,
         postDelay,
       },
       clock(),

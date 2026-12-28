@@ -48,9 +48,11 @@ Tạo, phân loại và tìm kiếm mẫu trong **Mẫu nội dung**. Có thể 
 ## Chế độ thực thi, lịch và lịch sử
 
 - **Chỉ chuẩn bị**: điền nội dung và chuyển ảnh vào trình soạn, không bấm Đăng. Nếu bạn tự đăng, có thể xác nhận thủ công trong ứng dụng.
-- **Đăng** / **Đăng lên Facebook**: chỉ dùng khi bạn chủ động cấp quyền cho lượt hoặc lịch. Sau các kiểm tra trước gửi, ứng dụng bấm nút Đăng trong đúng hộp thoại. **Đã bấm Đăng thành công** chỉ xác nhận thao tác click, không xác minh bài đã xuất bản hay được duyệt. Ứng dụng không xác minh số lượng ảnh tải lên và không chờ tín hiệu xuất bản sau click.
+- **Đăng** / **Đăng lên Facebook**: chỉ dùng khi bạn chủ động cấp quyền cho lượt hoặc lịch. Sau các kiểm tra trước gửi, ứng dụng bấm nút Đăng trong đúng hộp thoại. **Đã bấm Đăng thành công** chỉ xác nhận thao tác click, không xác minh bài đã xuất bản hay được duyệt. Ứng dụng yêu cầu xác nhận Page đọc được từ trình duyệt và kiểm tra lại trước mỗi lần gửi. Không xác minh số lượng ảnh tải lên. Sau click, ứng dụng chờ tín hiệu kết thúc; nếu thiếu bằng chứng thì tạm dừng và giữ tab để đối soát. Lượt cũ thiếu Page không được tự gửi: hãy hủy phần còn chờ rồi tạo lượt mới, hoặc sửa và lưu lại lịch chưa chạy.
 - **Lịch đăng bài**: lưu nội dung, ảnh theo thứ tự và nhóm riêng cho lịch. Sửa bài nguồn không làm đổi lịch. Lịch chỉ được kiểm tra khi ứng dụng chạy; lịch bị lỡ cần được xử lý thủ công, không tự chạy bù.
-- **Hàng đợi**: xử lý từng đích, hỗ trợ tạm dừng, tiếp tục và hủy đích chưa chạy. Khi tình trạng sau gửi chưa rõ, kiểm tra trên Facebook trước khi xác nhận hoặc chủ động thử lại; ứng dụng không tự click lại.
+- Cài mới không tạo danh mục hoặc mẫu minh họa. Dữ liệu cũ không bị dọn tự động. Nhóm mới thêm không tự trở thành lựa chọn mặc định.
+- **Soạn và lên lịch**: thanh cuối chứa Chỉ chuẩn bị, Đăng và Lên lịch đăng. Lịch bị lỡ cần xác nhận trước khi chạy; form lịch có nút Lưu riêng ngoài vùng cuộn.
+- **Hàng đợi**: xử lý từng đích, hỗ trợ tạm dừng, tiếp tục và hủy đích chưa chạy. Khi tình trạng sau gửi chưa rõ, kiểm tra trên Facebook trước khi xác nhận hoặc chủ động thử lại; ứng dụng không tự click lại. Chi tiết hiển thị 50 nhóm một trang, có bộ lọc cần xử lý. Chỉ chuẩn bị giữ tối đa 5 tab do worker mở; đóng bớt tab đã xử lý rồi tiếp tục lượt.
 - **Lịch sử**: tra cứu bản chụp, kết quả và chẩn đoán từng đích. **Tổng quan** phân biệt số đích đã chuẩn bị, đã bấm Đăng, xác nhận và lỗi; số lần click không phải số bài Facebook đã xuất bản.
 
 ## Khoảng nghỉ và gia nhập nhóm bằng Page

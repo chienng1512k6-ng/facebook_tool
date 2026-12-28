@@ -50,6 +50,10 @@ export function ScheduleForm({
     [busy, setBusy] = React.useState(false);
   const gallery = row ? (refreshImages ? photos : row.images) : photos;
   const inFlight = React.useRef(false);
+  const formId = React.useId();
+  const [discard, setDiscard] = React.useState(false);
+  const signature = JSON.stringify([date,time,mode,postDelay,title,body,refreshImages,groups.map(g=>g.id)]);
+  const savedSignature = React.useRef(signature);
   async function submit(e) {
     e.preventDefault();
     if (inFlight.current) return;
@@ -82,11 +86,19 @@ export function ScheduleForm({
     <>
       <Modal
         title={row ? "Chỉnh sửa lịch" : "Lên lịch đăng"}
+        className="schedule-dialog"
         close={() => {
-          if (!inFlight.current) close();
+          if (inFlight.current) return;
+          if (signature !== savedSignature.current) setDiscard(true);
+          else close();
         }}
+        footer={<button form={formId} className="btn primary" disabled={busy || !groups.length || !body.trim()}>
+          {busy ? "Đang lưu…" : mode === "publish" ? `Lưu lịch đăng lên ${groups.length} nhóm` : "Lưu lịch"}
+        </button>}
       >
-        <form onSubmit={submit}>
+        <form id={formId} onSubmit={submit}>
+          <p>Lịch cần ứng dụng đang mở và phiên Facebook sẵn sàng. Lịch bị lỡ không tự chạy bù.</p>
+          {(!groups.length || !body.trim()) && <p role="status">Cần có nội dung và ít nhất một nhóm để lưu.</p>}
           <div className="actions">
             <Field label="Ngày thực hiện">
               <input
@@ -169,14 +181,12 @@ export function ScheduleForm({
                 : ""}
             </p>
           )}
-          <button
-            className="btn primary"
-            disabled={busy || !groups.length || !body.trim()}
-          >
-            {busy ? "Đang lưu…" : mode === "publish" ? `Lưu lịch đăng lên ${groups.length} nhóm` : "Lưu lịch"}
-          </button>
         </form>
       </Modal>
+      {discard && <Modal title="Bỏ thay đổi chưa lưu?" close={() => setDiscard(false)}>
+        <Button onClick={() => setDiscard(false)}>Tiếp tục chỉnh sửa</Button>
+        <Button onClick={close}>Bỏ thay đổi</Button>
+      </Modal>}
       {picker && (
         <GroupPicker
           folders={data.folders}
@@ -357,6 +367,7 @@ export function Schedules({
       setBusy(false);
     }
   }
+  const [confirmMissed, setConfirmMissed] = React.useState(false);
   function choose(id) {
     setDetail(null);
     setScheduleId(id);
@@ -515,6 +526,7 @@ export function Schedules({
           </div>
           <p>Nhóm: {detail.groups.map((g) => g.name).join(", ")}</p>
           <p>{detail.mode === "publish" ? "Chế độ: Đăng lên Facebook" : "Chế độ: Chỉ chuẩn bị"}</p>
+          {detail.mode === "publish" && <p>{detail.expected_page_id ? `Danh tính đã chốt: Page · ${detail.expected_page_id}` : "Lịch cũ chưa gắn Page. Chỉnh sửa và lưu lại để xác nhận Page trước khi chạy."}</p>}
           {detail.issue && <p role="alert">{detail.issue}</p>}
           {editable(detail) && (
             <div className="actions">
@@ -531,12 +543,8 @@ export function Schedules({
               {detail.status === "missed" && (
                 <Button
                   primary
-                  disabled={busy || !!detail.issue}
-                  onClick={() =>
-                    action(async () =>
-                      openRun(await window.api.prepareMissed(detail.id)),
-                    )
-                  }
+                  disabled={busy || !!detail.issue || (detail.mode === "publish" && !detail.expected_page_id)}
+                  onClick={() => setConfirmMissed(true)}
                 >
                   {detail.mode === "publish" ? `Đăng ngay lên ${detail.groups.length} nhóm` : "Chuẩn bị ngay"}
                 </Button>
@@ -553,6 +561,14 @@ export function Schedules({
           )}
         </Panel>
       )}
+      {confirmMissed && detail && <Modal title="Chạy lịch bị lỡ?" close={() => setConfirmMissed(false)}>
+        <p>{detail.mode === "publish" ? "Đăng" : "Chỉ chuẩn bị"} cho {detail.groups.length} nhóm theo bản chụp lịch.</p>
+        <Button primary disabled={busy} onClick={() => action(async () => {
+          const id = await window.api.prepareMissed(detail.id);
+          setConfirmMissed(false);
+          openRun(id);
+        })}>Xác nhận chạy lịch</Button>
+      </Modal>}
       {deletion && (
         <DeleteRecords
           title="Xóa vĩnh viễn lịch?"

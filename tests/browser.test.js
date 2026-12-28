@@ -22,8 +22,12 @@ for (const channel of ['chrome', 'msedge']) {
       await context.route('**/*', async route => {
         const pathname = new URL(route.request().url()).pathname;
         if (pathname === '/groups/bad') return route.fulfill({ contentType: 'text/html', body: '<script>location.replace("https://example.invalid/")</script>' });
+        if (pathname === '/groups/join-fixture') return route.fulfill({contentType:'text/html',body:
+          '<header><nav><a href="/123">Acting as Page</a></nav></header><main>' +
+          '<button onclick="this.textContent=\'Request sent\'">Join Group</button></main>'});
         if (pathname === '/groups/321') return route.fulfill({ contentType: 'text/html; charset=utf-8', body:
           `<button aria-label="Account"></button><button onclick="document.querySelector('dialog').showModal()">Write something</button>
+          <header><nav><a href="/123">Acting as Page</a></nav></header>
           <dialog><textarea></textarea><input type="file" multiple onchange="upload(this)">
           <div id="attachments"></div>
           <button id="submit" disabled onclick="post()">Post</button></dialog>
@@ -72,14 +76,31 @@ for (const channel of ['chrome', 'msedge']) {
     assert.notEqual(await draft.title(), 'PUBLISHED');
     const snapshot = Array.from({ length: 16 }, (_, index) => path.join(dir, `photo-${index}.gif`));
     for (const file of snapshot) fs.copyFileSync(image, file);
+    const { workspaceService } = require('../electron/storage/service');
+    const { pageJoinWorker } = require('../electron/page-join-worker');
+    const ws = workspaceService(dir);
+    try {
+      const group = ws.directory.upsert({label:'Join fixture',url:'https://facebook.com/groups/join-fixture',folder:''});
+      const batch = ws.browserJobs.create('123',[group]);
+      await pageJoinWorker(ws.browserJobs,poster).kick();
+      assert.equal(ws.browserJobs.targets(batch.id,0)[0].status,'requested');
+      assert.equal(context.pages().some(page => page.url().endsWith('/join-fixture')),false);
+    } finally { ws.close(); }
     const publishing = [];
     let submitCount = 0;
     await poster.runPost({
       caption: 'Snapshot', images: snapshot, groups: ['https://facebook.com/groups/321'],
-      mode: 'publish',
+      mode: 'publish', expectedPage: '123',
       beforeSubmit: () => { submitCount++; return 'send'; },
       onProgress: event => publishing.push(event),
     });
+    const mismatched = [];
+    await poster.runPost({
+      caption:'Changed identity fixture',images:[],groups:['https://facebook.com/groups/321'],
+      mode:'publish',expectedPage:'999',beforeSubmit:()=>assert.fail('Wrong Page submitted'),
+      onProgress:event=>mismatched.push(event),
+    });
+    assert.equal(mismatched.at(-1).reason,'publish_identity_unverified');
     assert.equal(submitCount, 1);
     assert.deepEqual(publishing.at(-1), {
       index: 0, state: 'submit_clicked',

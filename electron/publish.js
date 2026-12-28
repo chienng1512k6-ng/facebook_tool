@@ -39,7 +39,7 @@ async function until(ms, probe) {
 }
 
 async function submitPost({ page, dialog, caption, images, destination, verifyDestination,
-  beforeSubmit, trace = noTrace, uploadMs = 45_000, buttonMs = 8000 }) {
+  beforeSubmit, verifyIdentity, trace = noTrace, uploadMs = 45_000, buttonMs = 8000, resultMs = 15_000 }) {
   const submit = dialog.getByRole("button", { name: postButton });
   const editor = dialog.getByRole("textbox");
   const normalize = (value) => value.replace(/\r\n/g, "\n");
@@ -137,6 +137,9 @@ async function submitPost({ page, dialog, caption, images, destination, verifyDe
         throw Error("composer_changed");
       verifyDestination();
     }, images.length ? uploadDetails : describe);
+    const existing = new Set((await visibleSignals(page)).map(({text}) => text));
+    if (verifyIdentity) await step(trace, 'verify_identity_before_submit', 'publish_identity_unverified', verifyIdentity);
+    verifyDestination();
     trace("reserve_submit", "waiting");
     let decision;
     try {
@@ -153,11 +156,31 @@ async function submitPost({ page, dialog, caption, images, destination, verifyDe
     try {
       await button.click({ timeout: 4000, noWaitAfter: true });
       trace("click", "ok");
-      if (await postingRestricted(page).catch(() => false))
-        return { state: "unknown", reason: "posting_restricted", halt: true };
-      return { state: "submit_clicked" };
     } catch (error) {
       trace("click", "failed", error.name === "TimeoutError" ? "click_timeout" : "click_failed");
+      return { state: "unknown", reason: "submit_unknown", halt: true };
+    }
+    try {
+      trace("observe_submit", "waiting");
+      const outcome = await until(resultMs, async () => {
+        verifyDestination();
+        const fresh = (await visibleSignals(page)).filter(({text}) => !existing.has(text));
+        if (fresh.some(({text}) => postingBlocked.test(text)))
+          return { state: "unknown", reason: "posting_restricted", halt: true };
+        if (fresh.some(({text}) => /^(?:Could not publish (?:your|the) post|Không thể đăng bài viết)[.!]?$/iu.test(text)))
+          return { state: "failed", reason: "submit_rejected" };
+        if (await dialog.count()) return null;
+        if (fresh.some(({text}) => /^(?:Your post is pending approval|Bài viết đang chờ phê duyệt)[.!]?$/iu.test(text)))
+          return { state: "pending_review" };
+        if (fresh.some(({text}) => /^(?:Your post was published|Đã đăng bài viết)[.!]?$/iu.test(text)))
+          return { state: "submit_clicked" };
+        return null;
+      });
+      trace("observe_submit", outcome ? "ok" : "failed", outcome?.reason ?? (outcome ? null : "submit_unknown"),
+        { signal: outcome?.state ?? "no_recognized_signal" });
+      return outcome ?? { state: "unknown", reason: "submit_unknown", halt: true };
+    } catch {
+      trace("observe_submit", "failed", "submit_unknown", { signal: "observation_interrupted" });
       return { state: "unknown", reason: "submit_unknown", halt: true };
     }
   } finally {

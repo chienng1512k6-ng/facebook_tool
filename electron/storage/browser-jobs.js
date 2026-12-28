@@ -26,6 +26,12 @@ function browserJobs(db, clock = Date.now) {
   }
   return {
     state, block, finish,
+    failClaim(job) {
+      const row = db.prepare("SELECT status FROM page_join_targets WHERE page_id=? AND url=? AND batch_id=?")
+        .get(job.page_id,job.url,job.batch_id);
+      if (row?.status === "sending") finish(job,"unknown","click_uncertain");
+      if (row?.status === "checking") finish(job,"failed","execution_error");
+    },
     defaults: value => db.prepare("UPDATE browser_job_state SET post_default=? WHERE id=1").run(delaySeconds(value)),
     unblock: () => db.prepare("UPDATE browser_job_state SET blocked_reason=NULL,blocked_at=NULL,blocked_source=NULL WHERE id=1").run(),
     recover() {

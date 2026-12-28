@@ -39,6 +39,34 @@ const editor = (page) =>
   page.getByRole("button", { name: "Mở bài chưa đặt tên" }).click();
 const empty = { caption: "", groups: [], folders: [], templates: [] };
 const opts = { skip: !process.env.FT_SMOKE };
+
+test("Large queue filters 3500 targets and renders one page at 150% Electron scale", opts, async (t) => {
+  const {page,app,nav} = await desktop(t, {
+    ...empty, caption:"Queue viewport fixture",
+    groups:Array.from({length:3500},(_,i)=>({
+      id:"g"+i,label:"Đích kiểm thử "+i,url:"https://facebook.com/groups/view-"+i,enabled:true,
+    })),
+  },1.5);
+  await app.evaluate(({BrowserWindow}) => BrowserWindow.getAllWindows()[0].setContentSize(1024,768));
+  await page.evaluate(async () => {
+    const api=window.api;
+    const post=(await api.listPosts()).find(row=>row.is_current);
+    await api.runPost(post.id,false,"prepare");
+  });
+  await nav("Hàng đợi");
+  const started = performance.now();
+  await page.getByRole("button",{name:"Chi tiết",exact:true}).click();
+  const search=page.getByLabel("Tìm nhóm trong lượt");
+  await search.waitFor();
+  const rows=page.getByRole("button",{name:/^Mở Đích kiểm thử/});
+  assert.equal(await rows.count(),50);
+  await page.getByRole("button",{name:"Trang sau",exact:true}).click();
+  assert.equal(await rows.count(),50);
+  await search.fill("Đích kiểm thử 3499");
+  await page.getByRole("button",{name:"Mở Đích kiểm thử 3499",exact:true}).waitFor();
+  assert.equal(await rows.count(),1);
+  t.diagnostic(JSON.stringify({targets:3500,maxRendered:50,detailPagingAndFilterMs:Math.round(performance.now()-started)}));
+});
 test("Bulk picker saves 3000 filtered groups, keeps scope across pages, and restores only selected archived groups", opts, async (t) => {
   const { page, nav } = await desktop(t, {
     ...empty,
@@ -685,6 +713,11 @@ test(
     await button("Chỉnh sửa lịch").click();
     await modal.getByLabel("Nội dung lịch").fill("Nội dung riêng của lịch");
     await modal.getByLabel("Chế độ khi đến hạn").selectOption("publish");
+    await app.evaluate(({app,dialog}) => {
+      const local = process.getBuiltinModule("node:module").createRequire(app.getAppPath() + "/package.json");
+      local("./electron/poster").readPublishingPage = async () => "123";
+      dialog.showMessageBox = async () => ({response:1});
+    });
     await button("Lưu lịch đăng lên 1 nhóm").click();
     await page.getByText("Nội dung riêng của lịch", { exact: true }).waitFor();
     await page.getByText("Chế độ: Đăng lên Facebook", { exact: true }).waitFor();
@@ -802,6 +835,7 @@ test(
     await page
       .getByRole("button", { name: "Chuẩn bị ngay", exact: true })
       .click();
+    await page.getByRole("button", {name:"Xác nhận chạy lịch",exact:true}).click();
     await page
       .getByRole("heading", { name: "Hàng đợi", exact: true, level: 1 })
       .waitFor();

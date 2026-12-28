@@ -24,7 +24,9 @@ test('Fresh install: 19 STRICT tables, FK on and separate schema/import markers'
   try {
     assert.equal(db.prepare("SELECT count(*) AS n FROM pragma_table_list WHERE strict=1").get().n,19);
     assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys,1);
-    assert.deepEqual(db.prepare('SELECT source_kind FROM schema_migrations ORDER BY version').all().map(r=>r.source_kind),['schema','fresh_install','schema','schema','schema','schema','schema','schema','schema','schema','schema','schema']);
+    assert.equal(db.prepare("SELECT count(*) n FROM group_categories").get().n,0);
+    assert.equal(db.prepare("SELECT count(*) n FROM templates").get().n,0);
+    assert.deepEqual(db.prepare('SELECT source_kind FROM schema_migrations ORDER BY version').all().map(r=>r.source_kind),['schema','fresh_install','schema','schema','schema','schema','schema','schema','schema','schema','schema','schema','schema']);
     assert.throws(()=>db.exec("INSERT INTO facebook_accounts(id,created_at,updated_at) VALUES(2,0,0)"));
     assert.throws(()=>db.exec("INSERT INTO posts(id,template_id,created_at,updated_at) VALUES('p','missing',0,0)"));
   } finally { db.close(); }
@@ -181,7 +183,7 @@ test('Phase 2 upgrade imports selected IDs in order exactly once',t=>{
     try {
       assert.deepEqual(db.prepare('SELECT group_id FROM post_groups ORDER BY position').all().map(r=>r.group_id),['first','second']);
       assert.equal(db.prepare("SELECT body FROM posts WHERE id='legacy'").get().body,'saved');
-      assert.equal(db.prepare('SELECT count(*) AS n FROM schema_migrations').get().n,12);
+      assert.equal(db.prepare('SELECT count(*) AS n FROM schema_migrations').get().n,13);
     }finally{db.close();}
   }
 });

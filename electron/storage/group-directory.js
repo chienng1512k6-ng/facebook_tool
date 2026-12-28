@@ -124,8 +124,8 @@ function groupDirectory(db) {
       const id = randomUUID(),
         now = Date.now();
       db.prepare(
-        `INSERT INTO facebook_groups(id,name,canonical_url,category_id,legacy_gid,position,created_at,updated_at)
-       VALUES(?,?,?,?,?,(SELECT coalesce(max(position),-1)+1 FROM facebook_groups),?,?)`,
+        `INSERT INTO facebook_groups(id,name,canonical_url,category_id,legacy_gid,selected,position,created_at,updated_at)
+       VALUES(?,?,?,?,?,0,(SELECT coalesce(max(position),-1)+1 FROM facebook_groups),?,?)`,
       ).run(
         id,
         group.label.trim(),

@@ -16,6 +16,8 @@ const { saveSchedule, snapshotRun } = require("../electron/storage/snapshots");
 function workspace(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ft-import-"));
   const db = openWorkspace(dir);
+  db.prepare("INSERT INTO group_categories(id,name,color,position,created_at,updated_at) VALUES(?,?,?,?,0,0)")
+    .run("fixture-category","Danh muc thu","#2563eb",0);
   t.after(() => {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
@@ -108,6 +110,7 @@ test("Merge preserves relationships, archived state, URL and default selection",
     url: "https://facebook.com/groups/123",
     folder,
   });
+  dir.batch({kind:'default',ids:[id],value:true});
   const postId = db.prepare("SELECT id FROM posts").get().id;
   db.prepare("UPDATE posts SET body='Bản chụp' WHERE id=?").run(postId);
   db.prepare("INSERT INTO post_groups VALUES(?,?,0)").run(postId, id);

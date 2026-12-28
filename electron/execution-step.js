@@ -5,7 +5,7 @@ const reasons = new Set([
   "button_missing", "button_ambiguous", "button_hidden", "button_disabled",
   "button_not_actionable", "composer_changed", "submit_rejected", "submit_unknown",
   "click_timeout", "click_failed", "hold", "cancel", "stop", "invalid", "mode_mismatch",
-  "image_unavailable", "invalid_group", "fill_failed",
+  "publish_identity_unverified", "image_unavailable", "invalid_group", "fill_failed",
 ]);
 
 async function step(trace, name, fallback, action, failedDetails) {

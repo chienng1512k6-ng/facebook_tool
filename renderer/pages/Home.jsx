@@ -1,6 +1,6 @@
 import { Intro, Panel, Icon, Button, Empty } from "../components/ui";
 import { Analytics } from "./Analytics";
-export function Home({ data, posts, openEditor, go, openRun, openSchedule }) {
+export function Home({ data, posts, openEditor, go, openRun, openSchedule, conn }) {
   const active = posts.find((p) => p.is_current);
   const stats = [
     ["users", "Nhóm đang hoạt động", data.groupCount, "groups", "blue"],
@@ -23,6 +23,10 @@ export function Home({ data, posts, openEditor, go, openRun, openSchedule }) {
         <Button primary icon="plus" onClick={() => openEditor(undefined, window.api.createPost)}>Tạo bài viết</Button>
       </Intro>
       {active?.body && <p className="draft-summary excerpt"><strong>Bản đang soạn:</strong> {active.body}</p>}
+      {conn !== "authenticated" && <Panel title="Kết nối Facebook">
+        <p>Mở Chrome/Edge từ Cài đặt, đăng nhập rồi chuyển sang Page nếu muốn dùng chế độ Đăng.</p>
+        <Button onClick={() => go("settings")}>Mở Cài đặt kết nối</Button>
+      </Panel>}
       <Analytics {...{ data, go, openRun, openSchedule }} />
       <div className="stats">
         {stats.map(([ic, label, n, page, color]) => (

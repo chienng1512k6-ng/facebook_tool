@@ -50,6 +50,33 @@ function adapter(
   return { browserState: async () => "authenticated", runPost };
 }
 
+test("Prepared tabs pause at five and resume only after a tab is closed", async t => {
+  const f=fixture(t), q=f.queue;
+  const second=workspaceService(f.dir);
+  let clone;
+  try { clone=second.posts.create({sourceId:f.id}); } finally { second.close(); }
+  const first=q.create(f.id).id, next=q.create(clone).id;
+  const tabs=[];
+  const worker=queueWorker(q,adapter(async ({registerTab,onProgress})=>{
+    const tab={closed:false,isClosed(){return this.closed;},async close(){this.closed=true;}};
+    tabs.push(tab);
+    registerTab(tab);
+    onProgress({state:"ready"});
+  }),f.dir);
+  await worker.kick();
+  assert.equal(tabs.length,5);
+  assert.equal(q.history.detail(first).status,"completed");
+  const paused=q.history.detail(next);
+  assert.equal(paused.status,"paused");
+  assert.ok(paused.steps.some(e=>e.reason==="prepared_tab_limit"));
+  assert.equal(tabs.some(t=>t.closed),false);
+  tabs[0].closed=true;
+  q.resume(next);
+  await worker.kick();
+  assert.equal(tabs.length,6);
+  assert.equal(q.history.detail(next).status,"completed");
+});
+
 test("Atomic queue insert, durable snapshot, click deduplication, and schedule uniqueness", (t) => {
   const f = fixture(t),
     q = f.queue;

@@ -7,6 +7,7 @@ function queueWorker(queue, poster, dir, onError = () => {}) {
     stopped = false,
     requested = false,
     leaseBlocked = null;
+  const preparedTabs = new Set();
   async function process() {
     while (!stopped) {
       const task = queue.next();
@@ -23,8 +24,14 @@ function queueWorker(queue, poster, dir, onError = () => {}) {
         if (!stopped) queue.pause(task.run_id, "session_unavailable");
         continue;
       }
-      if (stopped || !queue.claim(task)) continue;
       const run = queue.run(task.run_id);
+      for (const tab of preparedTabs) if (tab.isClosed()) preparedTabs.delete(tab);
+      if (run.mode !== "publish" && preparedTabs.size >= 5) {
+        queue.trace(task, "prepare_capacity", "waiting", "prepared_tab_limit");
+        queue.pause(task.run_id, "session_unavailable");
+        continue;
+      }
+      if (stopped || !queue.claim(task)) continue;
       let openedTab, keepTab = false;
       try {
         const trace = (name, result, reason, structure) =>
@@ -49,6 +56,7 @@ function queueWorker(queue, poster, dir, onError = () => {}) {
             await poster.runPost({
               registerTab: page => { openedTab = page; },
               mode: run.mode,
+              expectedPage: run.expected_page_id,
               trace,
               caption: run.body_snapshot,
               groups: [task.url_snapshot],
@@ -57,6 +65,7 @@ function queueWorker(queue, poster, dir, onError = () => {}) {
                 if (stopped) return "hold";
                 const decision = queue.beginSubmit(task);
                 submitted = decision === "send";
+                if (submitted) keepTab = true;
                 return decision;
               } : undefined,
               onProgress: (event) => {
@@ -64,7 +73,7 @@ function queueWorker(queue, poster, dir, onError = () => {}) {
               },
             });
             if (submitted) {
-              status = result?.state === "submit_clicked" ? "submit_clicked" : "unknown";
+              status = ["submit_clicked","pending_review","failed"].includes(result?.state) ? result.state : "unknown";
               reason = result?.reason ?? (status === "unknown" ? "submit_unknown" : null);
               lost = result?.halt === true || status === "unknown";
             } else if (result?.state === "hold") {
@@ -87,7 +96,7 @@ function queueWorker(queue, poster, dir, onError = () => {}) {
               lost = true;
             } else if (reasons.has(error.message)) reason = error.message;
           }
-          if (reason === "posting_restricted") lost = true;
+          if (["posting_restricted","publish_identity_unverified"].includes(reason)) lost = true;
           if (!stopped && (submitted || reason === "session_unavailable") &&
               (await poster.browserState()) === "verification") {
             queue.block?.("verification");
@@ -109,10 +118,11 @@ function queueWorker(queue, poster, dir, onError = () => {}) {
         trace("worker_result", status === "failed" || status === "unknown" ? "failed" : "ok",
           reason, { mode: run.mode, status, submitStarted: submitted });
         if (!stopped || submitted) queue.finish(task, status, reason, lost);
-        keepTab = status === "prepared";
+        keepTab = status === "prepared" || status === "unknown";
+        if (status === "prepared" && openedTab?.isClosed) preparedTabs.add(openedTab);
         if (reason === "posting_restricted") return;
       } finally {
-        // Prepared drafts are left for the user's existing manual confirmation.
+        // Preserve drafts and uncertain submissions for manual inspection.
         if (!keepTab) await openedTab?.close().catch(() => {});
       }
     }

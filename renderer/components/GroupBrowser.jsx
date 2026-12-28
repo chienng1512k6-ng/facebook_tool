@@ -195,7 +195,8 @@ export function GroupPicker({ folders, selected, close, confirm }) {
     ? picked.slice(index * 50, (index + 1) * 50)
     : (view.result?.rows ?? []);
   return (
-    <Modal title="Chọn nhóm Facebook" close={close}>
+    <Modal title="Chọn nhóm Facebook" className="group-picker" close={close}>
+      <div className="picker-body">
       <div className="actions">
         <Button primary={!showSelected} onClick={() => setShowSelected(false)}>
           Tìm nhóm
@@ -271,7 +272,8 @@ export function GroupPicker({ folders, selected, close, confirm }) {
       ) : (
         <GroupPager view={view} />
       )}
-      <div className="actions">
+      </div>
+      <div className="actions dialog-footer">
         <Button onClick={close}>Hủy</Button>
         <Button primary onClick={() => confirm(picked)}>
           Xác nhận lựa chọn ({picked.length})

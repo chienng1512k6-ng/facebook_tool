@@ -12,6 +12,45 @@ const { groupDirectory } = require("../electron/storage/group-directory");
 const { saveSchedule } = require("../electron/storage/snapshots");
 const { queueWorker } = require("../electron/queue-worker");
 
+test("Submit keeps the tab alive until the fixture server completes the POST", {
+  skip: !process.env.FB_BROWSER_TEST, timeout: 35_000,
+}, async (t) => {
+  const http = require("node:http");
+  const browser = await chromium.launch({channel:"chrome",headless:true});
+  t.after(() => browser.close());
+  let received = 0, completed = 0;
+  const server = http.createServer((req,res) => {
+    if (req.method === "POST") {
+      received++;
+      const ms = Number(new URL(req.url,"http://localhost").searchParams.get("ms"));
+      setTimeout(() => { completed++; res.end("done"); }, ms);
+      return;
+    }
+    res.setHeader("Content-Type","text/html");
+    res.end(`<dialog open><textarea>fixture</textarea><button>Post</button></dialog>
+      <div role="status"></div><script>
+      document.querySelector('button').onclick = async () => {
+        document.querySelector('dialog').close();
+        await fetch('/submit'+location.search, {method:'POST'});
+        document.querySelector('[role=status]').textContent = 'Your post was published.';
+      };
+      </script>`);
+  });
+  await new Promise(resolve => server.listen(0,"127.0.0.1",resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  for (const [index, ms] of [0,300,1500,10000].entries()) {
+    const page = await browser.newPage();
+    const destination = "http://127.0.0.1:" + server.address().port + "/?ms=" + ms;
+    await page.goto(destination);
+    const result = await submitPost({page, dialog:page.getByRole("dialog"), caption:"fixture", images:[],
+      destination, verifyDestination:()=>assert.equal(page.url(),destination), beforeSubmit:()=>"send"});
+    assert.equal(result.state,"submit_clicked");
+    assert.equal(received,index+1);
+    assert.equal(completed,index+1);
+    await page.close();
+  }
+});
+
 test("A group-only refusal is not reported as an account restriction",async()=>{
   const signals = text => ({locator:()=>({evaluateAll:async()=>[{text}]})});
   const group=signals("You can't post in this group");
@@ -38,6 +77,7 @@ test("Publish through the real Electron UI and IPC survives a replaced editor in
     const local = process.getBuiltinModule("node:module").createRequire(app.getAppPath() + "/package.json");
     const { chromium } = local("playwright");
     const poster = local("./electron/poster");
+    local('electron').dialog.showMessageBox = async () => ({response:1});
     const launch = chromium.launchPersistentContext.bind(chromium);
     chromium.launchPersistentContext = async (profile) => {
       const browser = await launch(profile, { channel: "chrome", headless: true, serviceWorkers: "block" });
@@ -46,7 +86,7 @@ test("Publish through the real Electron UI and IPC survives a replaced editor in
       });
       await browser.route("**/*", (route) => route.fulfill({
         contentType: "text/html; charset=utf-8",
-        body: `<button aria-label="Account"></button>
+        body: `<button aria-label="Account"></button><header><nav><a href="/123">Acting as Page</a></nav></header>
           <button onclick="document.getElementById('composer').showModal()">Write something</button>
           <button onclick="window.wrong++">Đăng</button>
           <dialog><textarea></textarea><button>Đăng</button></dialog>
@@ -107,7 +147,7 @@ test("Publish through the real Electron UI and IPC survives a replaced editor in
   assert.equal(await app.evaluate(()=>globalThis._publishFixture.pages().some(tab=>tab.url().endsWith("/publish-ui"))),false);
 });
 
-test("Scoped submit waits for uploads but not for a result after clicking and never clicks twice",
+test("Scoped submit waits for upload and completion evidence and never clicks twice",
   { skip: !process.env.FB_BROWSER_TEST }, async (t) => {
     const browser = await chromium.launch({ channel: "chrome", headless: true });
     t.after(() => browser.close());
@@ -141,7 +181,7 @@ test("Scoped submit waits for uploads but not for a result after clicking and ne
             result.innerHTML = window.output ?? "";
           }
         <\/script>` }));
-    for (const [images, notice] of [[false, ""], [true, "Không thể đăng bài viết."]]) {
+    for (const [images, notice] of [[false, "Đã đăng bài viết."], [true, "Không thể đăng bài viết."], [false, "Your post is pending approval"], [false, ""]]) {
       await page.goto(destination);
       await page.evaluate(([images, notice]) => window.setup(images, notice), [images, notice]);
       const steps = [];
@@ -151,10 +191,13 @@ test("Scoped submit waits for uploads but not for a result after clicking and ne
         images: images ? ["one", "two"] : [], destination,
         verifyDestination: () => assert.equal(page.url(), destination),
         beforeSubmit: () => { boundaries++; return "send"; },
-        uploadMs: 2500, trace: (...step) => steps.push(step),
+        uploadMs: 2500, resultMs: 500, trace: (...step) => steps.push(step),
       });
-      assert.deepEqual(result, { state: "submit_clicked" });
-      assert.ok(!steps.some(([stage]) => stage === "verify_result"));
+      const expected = images ? { state: "failed", reason: "submit_rejected" } :
+        !notice ? {state:"unknown",reason:"submit_unknown",halt:true} :
+        notice.startsWith("Your") ? {state:"pending_review"} : {state:"submit_clicked"};
+      assert.deepEqual(result, expected);
+      assert.ok(steps.some(([stage]) => stage === "observe_submit"));
       assert.equal(boundaries, 1);
       assert.deepEqual(await page.evaluate(() => [window.clicks, window.outside]), [1, 0]);
     }
@@ -181,6 +224,7 @@ test("Scoped submit waits for uploads but not for a result after clicking and ne
           '<span role="img" style="background-image:linear-gradient(blue,red)">preview</span>' +
           '<button>Chỉnh sửa tất cả</button><span>+15</span></section>';
         composer.insertAdjacentHTML("afterbegin", compact);
+        window.output = "Đã đăng bài viết.";
         if (kind === "compact") return;
         composer.insertAdjacentHTML("afterbegin", '<div role="status">Đang tải ảnh</div>');
         if (kind !== "still_busy") setTimeout(() => {

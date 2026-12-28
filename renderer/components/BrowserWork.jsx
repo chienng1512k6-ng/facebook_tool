@@ -1,4 +1,4 @@
-import { Button, Field, Modal } from "./ui";
+import { Button, Field, Panel } from "./ui";
 import { GroupPicker } from "./GroupBrowser";
 
 export function WorkDelay({ value, onChange }) {
@@ -109,7 +109,7 @@ export function PageJoinDialog({ folders, close, notify }) {
   }
   const selected=batches.find(row=>row.id===batch);
   return <>
-    <Modal title="Gia nhập nhóm bằng Page" close={close}>
+    <Panel title="Gia nhập nhóm bằng Page" action={<Button onClick={close}>Đóng phần gia nhập</Button>}>
       <p>Chuyển sang Page đích trong trình duyệt. ID nhập chỉ để đối chiếu; nếu không xác minh được Page đang hoạt động, tool không gửi yêu cầu.</p>
       <Field label="Page ID đích"><input inputMode="numeric" maxLength={24} value={pageId}
         onChange={e=>{setPageId(e.target.value.trim());setDiagnostic(null);}}/></Field>
@@ -162,7 +162,7 @@ export function PageJoinDialog({ folders, close, notify }) {
           <Button disabled={(page+1)*50>=selected.total} onClick={()=>setPage(page+1)}>Trang sau</Button>
         </div>
       </>}
-    </Modal>
+    </Panel>
     {pick && <GroupPicker folders={folders} selected={groups} close={()=>setPick(false)}
       confirm={rows=>{setGroups(rows);setPick(false);}}/>}
   </>;
